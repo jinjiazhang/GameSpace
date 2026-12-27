@@ -15,6 +15,15 @@ namespace
 {
 	// Use 12 lightweight un-ticked ribbon segments (out of 24 pre-allocated subobjects) for zero-hitch silky trails!
 	constexpr int32 kActiveTrailSegments = 12;
+
+	struct FMultiLobeExplosionState
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Lobes[3];
+		FVector LobeDrift[3];
+		FRotator LobeSpin[3];
+		float LobeScale[3];
+	};
+	TMap<TWeakObjectPtr<const ATypeceptorExplosionFX>, FMultiLobeExplosionState> GExplosionLobes;
 }
 
 // ==============================================================================
@@ -71,15 +80,54 @@ void ATypeceptorExplosionFX::InitializeExplosion(float InScaleMultiplier, const 
 	BlastFlashLight->SetLightColor(InColor);
 	BlastFlashLight->SetIntensity(bSilentPrewarm ? 0.0f : (240000.0f * ScaleMul));
 
-	if (Assets.ShieldSphereMesh)
+	UStaticMesh* FireMesh = Assets.ExplosionCardMesh ? Assets.ExplosionCardMesh : Assets.ShieldSphereMesh;
+	if (FireMesh)
 	{
-		FireballCore->SetStaticMesh(Assets.ShieldSphereMesh);
+		FireballCore->SetStaticMesh(FireMesh);
+		FireballCore->SetRelativeRotation(FRotator(FMath::FRandRange(-12.f, 12.f), FMath::FRandRange(-18.f, 18.f), FMath::FRandRange(0.f, 360.f)));
 		if (Assets.MatExplosionCore)
 		{
 			for (int32 m = 0; m < FMath::Max(1, FireballCore->GetNumMaterials()); ++m)
 			{
 				FireballCore->SetMaterial(m, Assets.MatExplosionCore);
 			}
+		}
+
+		// Spawn 3 staggered asymmetric billowing fire & black-soot cloud lobes for full 3D pyrotechnic volume!
+		if (!bSilentPrewarm)
+		{
+			for (auto It = GExplosionLobes.CreateIterator(); It; ++It)
+			{
+				if (!It.Key().IsValid()) It.RemoveCurrent();
+			}
+			FMultiLobeExplosionState& LSt = GExplosionLobes.FindOrAdd(this);
+			for (int32 k = 0; k < 3; ++k)
+			{
+				UStaticMeshComponent* Lobe = NewObject<UStaticMeshComponent>(this, *FString::Printf(TEXT("PyroLobe_%d"), k));
+				Lobe->PrimaryComponentTick.bCanEverTick = false;
+				Lobe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Lobe->SetCastShadow(false);
+				Lobe->bDisallowNanite = true;
+				Lobe->SetStaticMesh(FireMesh);
+				if (Assets.MatExplosionCore)
+				{
+					for (int32 m = 0; m < FMath::Max(1, Lobe->GetNumMaterials()); ++m)
+					{
+						Lobe->SetMaterial(m, Assets.MatExplosionCore);
+					}
+				}
+				Lobe->SetupAttachment(Root);
+				const FVector Off = FMath::VRand() * FMath::FRandRange(80.f, 210.f) * ScaleMul;
+				Lobe->SetRelativeLocation(Off);
+				Lobe->SetRelativeRotation(FRotator(FMath::FRandRange(-35.f, 35.f), FMath::FRandRange(-45.f, 45.f), FMath::FRandRange(0.f, 360.f)));
+				Lobe->SetRelativeScale3D(FVector(0.35f * ScaleMul));
+				Lobe->RegisterComponent();
+				LSt.Lobes[k] = Lobe;
+				LSt.LobeDrift[k] = Off.GetSafeNormal() * FMath::FRandRange(220.f, 520.f) * ScaleMul + FVector(4200.f, 0.f, 240.f);
+				LSt.LobeSpin[k] = FRotator(FMath::FRandRange(-38.f, 38.f), FMath::FRandRange(-38.f, 38.f), FMath::FRandRange(-65.f, 65.f));
+				LSt.LobeScale[k] = FMath::FRandRange(0.75f, 1.15f);
+			}
+			MaxDuration = 1.65f;
 		}
 	}
 
@@ -140,17 +188,35 @@ void ATypeceptorExplosionFX::Tick(float DeltaTime)
 	Age += DeltaTime;
 	const float T = FMath::Clamp(Age / MaxDuration, 0.0f, 1.0f);
 
-	// Fast blinding plasma core expansion -> turbulent collapse (clamp >= 0.05f so world matrix is never singular!)
-	const float CoreRadius = FMath::Max(0.05f, (T < 0.18f)
-		? FMath::Lerp(0.5f, 5.4f, T / 0.18f)
-		: FMath::Lerp(5.4f, 0.08f, (T - 0.18f) / 0.82f));
+	// Fast blinding pyrotechnic fireball expansion -> billowing dark fuel-smoke cloud dissipation!
+	const float CoreRadius = FMath::Max(0.05f, (T < 0.14f)
+		? FMath::Lerp(0.8f, 6.2f, T / 0.14f)
+		: FMath::Lerp(6.2f, 0.12f, FMath::Pow((T - 0.14f) / 0.86f, 0.85f)));
 	FireballCore->SetRelativeScale3D(FVector(CoreRadius * ScaleMul));
-	FireballCore->SetVisibility(T < 0.68f);
+	FireballCore->AddLocalRotation(FRotator(0.0f, 0.0f, 28.0f * DeltaTime));
+	FireballCore->SetVisibility(T < 0.88f);
 
-	// Rapidly expanding supersonic Mach shockwave ring
-	const float SwRadius = FMath::Max(0.05f, FMath::Lerp(0.4f, 4.4f, FMath::Sqrt(T)) * ScaleMul);
-	ShockwaveCone->SetRelativeScale3D(FVector(SwRadius * 0.28f, SwRadius, SwRadius));
-	ShockwaveCone->SetVisibility(T < 0.44f);
+	if (FMultiLobeExplosionState* LSt = GExplosionLobes.Find(this))
+	{
+		for (int32 k = 0; k < 3; ++k)
+		{
+			if (UStaticMeshComponent* Lobe = LSt->Lobes[k].Get())
+			{
+				Lobe->AddWorldOffset(LSt->LobeDrift[k] * DeltaTime);
+				Lobe->AddLocalRotation(LSt->LobeSpin[k] * DeltaTime);
+				const float LobeRad = FMath::Max(0.05f, (T < 0.22f)
+					? FMath::Lerp(0.5f, 5.2f * LSt->LobeScale[k], T / 0.22f)
+					: FMath::Lerp(5.2f * LSt->LobeScale[k], 0.15f, (T - 0.22f) / 0.78f));
+				Lobe->SetRelativeScale3D(FVector(LobeRad * ScaleMul));
+				Lobe->SetVisibility(T < 0.94f);
+			}
+		}
+	}
+
+	// Subtle expanding supersonic condensation shockwave ring
+	const float SwRadius = FMath::Max(0.05f, FMath::Lerp(0.5f, 5.0f, FMath::Sqrt(T)) * ScaleMul);
+	ShockwaveCone->SetRelativeScale3D(FVector(SwRadius * 0.24f, SwRadius, SwRadius));
+	ShockwaveCone->SetVisibility(T < 0.32f);
 
 	BlastFlashLight->SetIntensity(240000.0f * ScaleMul * FMath::Pow(1.0f - T, 2.8f));
 
@@ -171,6 +237,7 @@ void ATypeceptorExplosionFX::Tick(float DeltaTime)
 
 	if (Age >= MaxDuration)
 	{
+		GExplosionLobes.Remove(this);
 		Destroy();
 	}
 }

@@ -6,7 +6,7 @@
 namespace
 {
 	FTypeceptorAssetCache GCache;
-	constexpr int32 kAssetRevision = 4;
+	constexpr int32 kAssetRevision = 5;
 }
 
 const FTypeceptorAssetCache& FTypeceptorAssetCache::Get()
@@ -37,6 +37,7 @@ void FTypeceptorAssetCache::PreloadAll()
 	GCache.AfterburnerConeMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_AfterburnerCone.SM_VFX_AfterburnerCone"));
 	GCache.SonicBoomConeMesh    = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_SonicBoomCone.SM_VFX_SonicBoomCone"));
 	GCache.ShieldSphereMesh     = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_ShieldHexSphere.SM_VFX_ShieldHexSphere"));
+	GCache.ExplosionCardMesh    = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_ExplosionCard.SM_VFX_ExplosionCard"));
 	GCache.DebrisMeshA          = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_DebrisChunk_A.SM_VFX_DebrisChunk_A"));
 	GCache.DebrisMeshB          = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_DebrisChunk_B.SM_VFX_DebrisChunk_B"));
 
@@ -45,6 +46,7 @@ void FTypeceptorAssetCache::PreloadAll()
 	GCache.EnvCloudClusterMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_CloudCluster.SM_Env_CloudCluster"));
 
 	GCache.MatEnvDynamicBiome   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Env_DynamicBiome.M_Env_DynamicBiome"));
+	GCache.MatEnvRealisticOcean = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Env_RealisticOcean.M_Env_RealisticOcean"));
 	GCache.MatEnvRealisticCloud = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Env_RealisticCloud.M_Env_RealisticCloud"));
 	GCache.MatEmissiveRed       = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Meshes/M_Emissive_Red.M_Emissive_Red"));
 	GCache.MatEmissiveAmber     = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Emissive_Amber.M_Emissive_Amber"));
@@ -89,12 +91,14 @@ void FTypeceptorAssetCache::PreloadAll()
 	RootIfValid(GCache.AfterburnerConeMesh);
 	RootIfValid(GCache.SonicBoomConeMesh);
 	RootIfValid(GCache.ShieldSphereMesh);
+	RootIfValid(GCache.ExplosionCardMesh);
 	RootIfValid(GCache.DebrisMeshA);
 	RootIfValid(GCache.DebrisMeshB);
 	RootIfValid(GCache.EnvTerrainTileMesh);
 	RootIfValid(GCache.EnvIslandRockMesh);
 	RootIfValid(GCache.EnvCloudClusterMesh);
 	RootIfValid(GCache.MatEnvDynamicBiome);
+	RootIfValid(GCache.MatEnvRealisticOcean);
 	RootIfValid(GCache.MatEnvRealisticCloud);
 	RootIfValid(GCache.MatAfterburnerCyan);
 	RootIfValid(GCache.MatAfterburnerRed);

@@ -26,6 +26,7 @@ struct TYPECEPTOR_API FTypeceptorAssetCache
 	UStaticMesh* AfterburnerConeMesh = nullptr;
 	UStaticMesh* SonicBoomConeMesh = nullptr;
 	UStaticMesh* ShieldSphereMesh = nullptr;
+	UStaticMesh* ExplosionCardMesh = nullptr;
 	UStaticMesh* DebrisMeshA = nullptr;
 	UStaticMesh* DebrisMeshB = nullptr;
 
@@ -38,6 +39,7 @@ struct TYPECEPTOR_API FTypeceptorAssetCache
 	UStaticMesh* EnvSkyPylonRingMesh = nullptr;
 
 	UMaterialInterface* MatEnvDynamicBiome = nullptr;
+	UMaterialInterface* MatEnvRealisticOcean = nullptr;
 	UMaterialInterface* MatEnvRealisticCloud = nullptr;
 	UMaterialInterface* MatAfterburnerCyan = nullptr;
 	UMaterialInterface* MatAfterburnerRed = nullptr;

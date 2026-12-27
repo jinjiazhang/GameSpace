@@ -16,16 +16,19 @@
 
 namespace
 {
-	constexpr int32 kNumTerrainTiles = 10;
-	constexpr int32 kNumCloudClusters = 22;
+	constexpr int32 kNumTerrainTiles = 8;
+	constexpr int32 kNumCloudClusters = 20;
 	constexpr int32 kNumMountainMassifs = 18;
-	constexpr float kTerrainTileScaleX = 1.36f;
-	constexpr float kTerrainTileScaleY = 1.55f;
-	constexpr float kTerrainTileScaleZ = 0.88f;
-	constexpr float kSeaFloorOffsetZ   = -7800.0f;
+	constexpr float kTerrainTileScaleX = 1.02f;
+	constexpr float kTerrainTileScaleY = 1.12f;
+	constexpr float kTerrainTileScaleZ = 0.64f;
+	constexpr float kSeaFloorOffsetZ   = -8800.0f;
 
 	FLinearColor GCurPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
 	FLinearColor GTgtPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
+	// BiomeWeights: R = CoastalForest, G = AlpineSnow, B = DesertSandstone, A = AmbientTintMul
+	FLinearColor GCurBiomeWeights(1.0f, 0.0f, 0.0f, 1.0f);
+	FLinearColor GTgtBiomeWeights(1.0f, 0.0f, 0.0f, 1.0f);
 }
 
 ATypeceptorSkyScenery::ATypeceptorSkyScenery()
@@ -87,6 +90,11 @@ void ATypeceptorSkyScenery::BeginPlay()
 		MidTerrain  = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
 		MidRockMain = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
 	}
+	UMaterialInterface* OceanBaseMat = Assets.MatEnvRealisticOcean ? Assets.MatEnvRealisticOcean : Assets.MatEnvDynamicBiome;
+	if (OceanBaseMat)
+	{
+		MidAccentTop = UMaterialInstanceDynamic::Create(OceanBaseMat, this);
+	}
 	UMaterialInterface* CloudBaseMat = Assets.MatEnvRealisticCloud ? Assets.MatEnvRealisticCloud : Assets.MatEnvDynamicBiome;
 	if (CloudBaseMat)
 	{
@@ -131,18 +139,40 @@ void ATypeceptorSkyScenery::BeginPlay()
 		return Comp;
 	};
 
-	// 1. 10 Seamless Normal-Mapped Ocean / Eroded Mountain Corridor Tiles below the jet!
+	// 1. 8 Seamless 360m x 1400m Eroded Fjord/Mountain & Animated Dual-Wave Ocean Tiles below the jet!
 	if (Assets.EnvTerrainTileMesh)
 	{
 		const FRotator TileRot = bRotateTerrain90 ? FRotator(0.0f, 90.0f, 0.0f) : FRotator::ZeroRotator;
 		for (int32 i = 0; i < kNumTerrainTiles; ++i)
 		{
 			UStaticMeshComponent* Tile = MakeEnvComp(FString::Printf(TEXT("TerrainTile_%d"), i), Assets.EnvTerrainTileMesh, MidTerrain);
+			const TArray<FName> SlotNames = Tile->GetMaterialSlotNames();
+			for (int32 SlotIdx = 0; SlotIdx < SlotNames.Num(); ++SlotIdx)
+			{
+				const bool bIsOceanSlot = SlotNames[SlotIdx].ToString().Contains(TEXT("Ocean"));
+				Tile->SetMaterial(SlotIdx, (bIsOceanSlot && MidAccentTop) ? MidAccentTop.Get() : MidTerrain.Get());
+			}
 			const float TileX = BaseJetPos.X + (i - 1) * TerrainTileLengthCm;
 			Tile->SetWorldLocationAndRotation(FVector(TileX, 0.0f, BaseJetPos.Z + kSeaFloorOffsetZ), TileRot);
 			Tile->SetWorldScale3D(FVector(kTerrainTileScaleX, kTerrainTileScaleY, kTerrainTileScaleZ));
 			TerrainTiles.Add(Tile);
 		}
+	}
+
+	// Bring UE5's Physical VolumetricCloud Deck & Aerial-Perspective Valley Fog into the active 1.8km Flight Corridor!
+	if (CachedVolCloud.IsValid())
+	{
+		if (UVolumetricCloudComponent* VCC = CachedVolCloud->FindComponentByClass<UVolumetricCloudComponent>())
+		{
+			VCC->SetLayerBottomAltitude(2.15f);
+			VCC->SetLayerHeight(2.60f);
+		}
+	}
+	if (CachedFog.IsValid() && CachedFog->GetComponent())
+	{
+		CachedFog->SetActorLocation(FVector(0.0f, 0.0f, BaseJetPos.Z + kSeaFloorOffsetZ + 400.0f));
+		CachedFog->GetComponent()->SetFogHeightFalloff(0.085f);
+		CachedFog->GetComponent()->SetStartDistance(26000.0f);
 	}
 
 	// 2. 22 Soft Translucent Realistic 3D Cloud Banks drifting across the airspace!
@@ -201,12 +231,12 @@ void ATypeceptorSkyScenery::RecycleLandmarkSlot(FLandmarkSlot& Slot, float Spawn
 {
 	if (!Slot.PrimaryMesh) return;
 
-	// Realistic grounded mountain massifs rising from the sea/valley floor along wide flanks!
+	// Realistic distant high-relief eroded mountain massifs along outer horizons!
 	const float SideSign = (FMath::FRand() >= 0.5f) ? 1.0f : -1.0f;
-	const float FlankY = SideSign * FMath::FRandRange(12800.0f, 26500.0f);
-	const float ScaleXY = FMath::FRandRange(1.65f, 2.85f);
-	const float ScaleZ = FMath::FRandRange(1.25f, 2.15f);
-	Slot.BaseZOffset = kSeaFloorOffsetZ + 180.0f;
+	const float FlankY = SideSign * FMath::FRandRange(18500.0f, 42000.0f);
+	const float ScaleXY = FMath::FRandRange(1.45f, 2.65f);
+	const float ScaleZ = FMath::FRandRange(0.85f, 1.55f);
+	Slot.BaseZOffset = kSeaFloorOffsetZ + 120.0f;
 
 	Slot.PrimaryMesh->SetWorldLocationAndRotation(
 		FVector(SpawnWorldX, FlankY, BaseAltitudeZ + Slot.BaseZOffset),
@@ -221,96 +251,102 @@ void ATypeceptorSkyScenery::TransitionToWaveBiome(int32 WaveNumber, bool bInstan
 
 	switch (CurrentBiomeIndex)
 	{
-	case 0: // 1. 东海碧波 (Realistic Deep Pacific Sea + Lush Coastal Granite Islands + Marine Cumulus)
-		TgtTerrainCol   = FLinearColor(0.014f, 0.075f, 0.165f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.0f, 0.006f, 0.014f, 1.0f);
-		TgtTerrainRough = 0.14f;
-		TgtRockCol      = FLinearColor(0.065f, 0.098f, 0.082f, 1.0f);
-		GTgtPeakCol     = FLinearColor(0.22f, 0.24f, 0.23f, 1.0f);
-		TgtRockMetal    = 0.03f;
-		TgtCloudCol     = FLinearColor(0.92f, 0.95f, 1.00f, 1.0f);
-		TgtSunCol       = FLinearColor(1.00f, 0.97f, 0.92f, 1.0f);
-		TgtSunRot       = FRotator(-38.0f, -32.0f, 0.0f);
-		TgtSunIntensity = 10.5f;
-		TgtFogCol       = FLinearColor(0.32f, 0.48f, 0.68f, 1.0f);
-		TgtFogDensity   = 0.0036f;
+	case 0: // 1. 东海碧波 (Photorealistic Lush Coastal Pine Forest + Granite Cliffs + Deep Rippling Pacific Sea)
+		TgtTerrainCol    = FLinearColor(0.010f, 0.068f, 0.145f, 1.0f);
+		TgtTerrainEmis   = FLinearColor(0.0f, 0.004f, 0.010f, 1.0f);
+		TgtTerrainRough  = 0.09f;
+		TgtRockCol       = FLinearColor(0.88f, 0.92f, 0.90f, 1.0f);
+		GTgtPeakCol      = FLinearColor(0.82f, 0.85f, 0.84f, 1.0f);
+		GTgtBiomeWeights = FLinearColor(1.0f, 0.0f, 0.0f, 0.92f);
+		TgtRockMetal     = 0.02f;
+		TgtCloudCol      = FLinearColor(0.94f, 0.96f, 1.00f, 1.0f);
+		TgtSunCol        = FLinearColor(1.00f, 0.97f, 0.91f, 1.0f);
+		TgtSunRot        = FRotator(-36.0f, -34.0f, 0.0f);
+		TgtSunIntensity  = 11.2f;
+		TgtFogCol        = FLinearColor(0.20f, 0.42f, 0.72f, 1.0f);
+		TgtFogDensity    = 0.0022f;
 		break;
 
-	case 1: // 2. 昆仑雪岭 (Realistic Glacial River Valley + Dark Kunlun Slate + Crisp Alpine Snow Caps)
-		TgtTerrainCol   = FLinearColor(0.045f, 0.13f, 0.20f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.005f, 0.01f, 0.018f, 1.0f);
-		TgtTerrainRough = 0.22f;
-		TgtRockCol      = FLinearColor(0.13f, 0.15f, 0.18f, 1.0f);
-		GTgtPeakCol     = FLinearColor(0.74f, 0.78f, 0.85f, 1.0f);
-		TgtRockMetal    = 0.04f;
-		TgtCloudCol     = FLinearColor(0.94f, 0.97f, 1.00f, 1.0f);
-		TgtSunCol       = FLinearColor(0.96f, 0.98f, 1.00f, 1.0f);
-		TgtSunRot       = FRotator(-32.0f, -54.0f, 0.0f);
-		TgtSunIntensity = 11.2f;
-		TgtFogCol       = FLinearColor(0.48f, 0.60f, 0.75f, 1.0f);
-		TgtFogDensity   = 0.0044f;
+	case 1: // 2. 昆仑雪岭 (Photorealistic Himalayan Wind-Swept Snowpack + Fractured Dark Granite Cliffs + Glacial River)
+		TgtTerrainCol    = FLinearColor(0.028f, 0.115f, 0.185f, 1.0f);
+		TgtTerrainEmis   = FLinearColor(0.003f, 0.008f, 0.014f, 1.0f);
+		TgtTerrainRough  = 0.14f;
+		TgtRockCol       = FLinearColor(0.82f, 0.86f, 0.92f, 1.0f);
+		GTgtPeakCol      = FLinearColor(0.95f, 0.97f, 1.00f, 1.0f);
+		GTgtBiomeWeights = FLinearColor(0.0f, 1.0f, 0.0f, 0.96f);
+		TgtRockMetal     = 0.03f;
+		TgtCloudCol      = FLinearColor(0.94f, 0.97f, 1.00f, 1.0f);
+		TgtSunCol        = FLinearColor(0.96f, 0.98f, 1.00f, 1.0f);
+		TgtSunRot        = FRotator(-31.0f, -52.0f, 0.0f);
+		TgtSunIntensity  = 11.5f;
+		TgtFogCol        = FLinearColor(0.32f, 0.52f, 0.78f, 1.0f);
+		TgtFogDensity    = 0.0025f;
 		break;
 
-	case 2: // 3. 大漠落日 (Realistic Northwest Gobi River/Salt Basin & Red-Ochre Sandstone Mountains)
-		TgtTerrainCol   = FLinearColor(0.14f, 0.09f, 0.055f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.01f, 0.004f, 0.001f, 1.0f);
-		TgtTerrainRough = 0.36f;
-		TgtRockCol      = FLinearColor(0.19f, 0.105f, 0.062f, 1.0f);
-		GTgtPeakCol     = FLinearColor(0.40f, 0.23f, 0.13f, 1.0f);
-		TgtRockMetal    = 0.03f;
-		TgtCloudCol     = FLinearColor(0.96f, 0.72f, 0.52f, 1.0f);
-		TgtSunCol       = FLinearColor(1.00f, 0.66f, 0.36f, 1.0f);
-		TgtSunRot       = FRotator(-11.5f, -20.0f, 0.0f);
-		TgtSunIntensity = 11.0f;
-		TgtFogCol       = FLinearColor(0.54f, 0.36f, 0.23f, 1.0f);
-		TgtFogDensity   = 0.0048f;
+	case 2: // 3. 大漠落日 (Photorealistic Northwest Gobi Red-Ochre Sandstone Canyons & Golden-Hour River)
+		TgtTerrainCol    = FLinearColor(0.11f, 0.075f, 0.045f, 1.0f);
+		TgtTerrainEmis   = FLinearColor(0.008f, 0.003f, 0.001f, 1.0f);
+		TgtTerrainRough  = 0.20f;
+		TgtRockCol       = FLinearColor(0.95f, 0.88f, 0.82f, 1.0f);
+		GTgtPeakCol      = FLinearColor(1.00f, 0.86f, 0.72f, 1.0f);
+		GTgtBiomeWeights = FLinearColor(0.0f, 0.0f, 1.0f, 0.94f);
+		TgtRockMetal     = 0.02f;
+		TgtCloudCol      = FLinearColor(0.96f, 0.70f, 0.48f, 1.0f);
+		TgtSunCol        = FLinearColor(1.00f, 0.64f, 0.34f, 1.0f);
+		TgtSunRot        = FRotator(-12.5f, -22.0f, 0.0f);
+		TgtSunIntensity  = 10.4f;
+		TgtFogCol        = FLinearColor(0.52f, 0.34f, 0.21f, 1.0f);
+		TgtFogDensity    = 0.0068f;
 		break;
 
-	case 3: // 4. 破晓云海 (Realistic Pre-Dawn Sea Strait & Dark Indigo Ridge Silhouettes)
-		TgtTerrainCol   = FLinearColor(0.018f, 0.035f, 0.075f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.003f, 0.006f, 0.014f, 1.0f);
-		TgtTerrainRough = 0.18f;
-		TgtRockCol      = FLinearColor(0.045f, 0.065f, 0.105f, 1.0f);
-		GTgtPeakCol     = FLinearColor(0.18f, 0.24f, 0.34f, 1.0f);
-		TgtRockMetal    = 0.05f;
-		TgtCloudCol     = FLinearColor(0.46f, 0.54f, 0.68f, 1.0f);
-		TgtSunCol       = FLinearColor(0.72f, 0.82f, 1.00f, 1.0f);
-		TgtSunRot       = FRotator(-16.0f, 34.0f, 0.0f);
-		TgtSunIntensity = 6.2f;
-		TgtFogCol       = FLinearColor(0.11f, 0.17f, 0.28f, 1.0f);
-		TgtFogDensity   = 0.0052f;
+	case 3: // 4. 破晓云海 (Realistic Pre-Dawn High-Altitude Sea Strait & Mist-Wrapped Mountain Ridges)
+		TgtTerrainCol    = FLinearColor(0.012f, 0.028f, 0.062f, 1.0f);
+		TgtTerrainEmis   = FLinearColor(0.002f, 0.005f, 0.012f, 1.0f);
+		TgtTerrainRough  = 0.12f;
+		TgtRockCol       = FLinearColor(0.42f, 0.48f, 0.60f, 1.0f);
+		GTgtPeakCol      = FLinearColor(0.55f, 0.64f, 0.78f, 1.0f);
+		GTgtBiomeWeights = FLinearColor(0.45f, 0.35f, 0.0f, 0.48f);
+		TgtRockMetal     = 0.04f;
+		TgtCloudCol      = FLinearColor(0.46f, 0.54f, 0.68f, 1.0f);
+		TgtSunCol        = FLinearColor(0.72f, 0.82f, 1.00f, 1.0f);
+		TgtSunRot        = FRotator(-15.0f, 34.0f, 0.0f);
+		TgtSunIntensity  = 6.4f;
+		TgtFogCol        = FLinearColor(0.11f, 0.17f, 0.28f, 1.0f);
+		TgtFogDensity    = 0.0075f;
 		break;
 
-	default: // 5. 雷暴锋面 (Realistic Storm-Tossed Ocean, Wet Black Basalt Peaks & Sheet Lightning!)
-		TgtTerrainCol   = FLinearColor(0.018f, 0.032f, 0.048f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.0f, 0.004f, 0.008f, 1.0f);
-		TgtTerrainRough = 0.20f;
-		TgtRockCol      = FLinearColor(0.048f, 0.055f, 0.065f, 1.0f);
-		GTgtPeakCol     = FLinearColor(0.13f, 0.15f, 0.18f, 1.0f);
-		TgtRockMetal    = 0.06f;
-		TgtCloudCol     = FLinearColor(0.24f, 0.27f, 0.32f, 1.0f);
-		TgtSunCol       = FLinearColor(0.68f, 0.76f, 0.90f, 1.0f);
-		TgtSunRot       = FRotator(-24.0f, 22.0f, 0.0f);
-		TgtSunIntensity = 5.2f;
-		TgtFogCol       = FLinearColor(0.11f, 0.14f, 0.19f, 1.0f);
-		TgtFogDensity   = 0.0068f;
+	default: // 5. 雷暴锋面 (Storm-Tossed Dark Ocean, Wet Basalt Cliffs & Sheet Lightning!)
+		TgtTerrainCol    = FLinearColor(0.012f, 0.024f, 0.038f, 1.0f);
+		TgtTerrainEmis   = FLinearColor(0.0f, 0.003f, 0.006f, 1.0f);
+		TgtTerrainRough  = 0.13f;
+		TgtRockCol       = FLinearColor(0.38f, 0.42f, 0.46f, 1.0f);
+		GTgtPeakCol      = FLinearColor(0.48f, 0.52f, 0.58f, 1.0f);
+		GTgtBiomeWeights = FLinearColor(0.55f, 0.08f, 0.0f, 0.42f);
+		TgtRockMetal     = 0.06f;
+		TgtCloudCol      = FLinearColor(0.24f, 0.27f, 0.32f, 1.0f);
+		TgtSunCol        = FLinearColor(0.68f, 0.76f, 0.90f, 1.0f);
+		TgtSunRot        = FRotator(-24.0f, 22.0f, 0.0f);
+		TgtSunIntensity  = 5.4f;
+		TgtFogCol        = FLinearColor(0.10f, 0.13f, 0.18f, 1.0f);
+		TgtFogDensity    = 0.0092f;
 		break;
 	}
 
 	if (bInstant)
 	{
-		CurTerrainCol   = TgtTerrainCol;
-		CurTerrainEmis  = TgtTerrainEmis;
-		CurTerrainRough = TgtTerrainRough;
-		CurRockCol      = TgtRockCol;
-		GCurPeakCol     = GTgtPeakCol;
-		CurRockMetal    = TgtRockMetal;
-		CurCloudCol     = TgtCloudCol;
-		CurSunCol       = TgtSunCol;
-		CurSunRot       = TgtSunRot;
-		CurSunIntensity = TgtSunIntensity;
-		CurFogCol       = TgtFogCol;
-		CurFogDensity   = TgtFogDensity;
+		CurTerrainCol    = TgtTerrainCol;
+		CurTerrainEmis   = TgtTerrainEmis;
+		CurTerrainRough  = TgtTerrainRough;
+		CurRockCol       = TgtRockCol;
+		GCurPeakCol      = GTgtPeakCol;
+		GCurBiomeWeights = GTgtBiomeWeights;
+		CurRockMetal     = TgtRockMetal;
+		CurCloudCol      = TgtCloudCol;
+		CurSunCol        = TgtSunCol;
+		CurSunRot        = TgtSunRot;
+		CurSunIntensity  = TgtSunIntensity;
+		CurFogCol        = TgtFogCol;
+		CurFogDensity    = TgtFogDensity;
 	}
 }
 
@@ -329,9 +365,10 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	CurTerrainCol   = FMath::CInterpTo(CurTerrainCol, TgtTerrainCol, Dt, LerpSpd);
 	CurTerrainEmis  = FMath::CInterpTo(CurTerrainEmis, TgtTerrainEmis, Dt, LerpSpd);
 	CurTerrainRough = FMath::FInterpTo(CurTerrainRough, TgtTerrainRough, Dt, LerpSpd);
-	CurRockCol      = FMath::CInterpTo(CurRockCol, TgtRockCol, Dt, LerpSpd);
-	GCurPeakCol     = FMath::CInterpTo(GCurPeakCol, GTgtPeakCol, Dt, LerpSpd);
-	CurRockMetal    = FMath::FInterpTo(CurRockMetal, TgtRockMetal, Dt, LerpSpd);
+	CurRockCol       = FMath::CInterpTo(CurRockCol, TgtRockCol, Dt, LerpSpd);
+	GCurPeakCol      = FMath::CInterpTo(GCurPeakCol, GTgtPeakCol, Dt, LerpSpd);
+	GCurBiomeWeights = FMath::CInterpTo(GCurBiomeWeights, GTgtBiomeWeights, Dt, LerpSpd);
+	CurRockMetal     = FMath::FInterpTo(CurRockMetal, TgtRockMetal, Dt, LerpSpd);
 	CurCloudCol     = FMath::CInterpTo(CurCloudCol, TgtCloudCol, Dt, LerpSpd);
 	CurSunCol       = FMath::CInterpTo(CurSunCol, TgtSunCol, Dt, LerpSpd);
 	CurSunRot       = FMath::RInterpTo(CurSunRot, TgtSunRot, Dt, 0.85f);
@@ -350,12 +387,13 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	}
 	StormLightningFlash = FMath::FInterpTo(StormLightningFlash, 0.0f, Dt, 9.0f);
 
-	const float SeaSurfaceZ = JetPos.Z + kSeaFloorOffsetZ + 260.0f;
+	const float SeaSurfaceZ = JetPos.Z + kSeaFloorOffsetZ + 20.0f;
 	if (MidTerrain)
 	{
 		MidTerrain->SetVectorParameterValue(TEXT("BaseColor"), CurTerrainCol);
 		MidTerrain->SetVectorParameterValue(TEXT("RockColor"), CurRockCol);
 		MidTerrain->SetVectorParameterValue(TEXT("PeakColor"), GCurPeakCol);
+		MidTerrain->SetVectorParameterValue(TEXT("BiomeWeights"), GCurBiomeWeights);
 		MidTerrain->SetVectorParameterValue(TEXT("EmissiveColor"), CurTerrainEmis);
 		MidTerrain->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
 		MidTerrain->SetScalarParameterValue(TEXT("Metallic"), CurRockMetal);
@@ -366,9 +404,16 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		MidRockMain->SetVectorParameterValue(TEXT("BaseColor"), CurTerrainCol);
 		MidRockMain->SetVectorParameterValue(TEXT("RockColor"), CurRockCol);
 		MidRockMain->SetVectorParameterValue(TEXT("PeakColor"), GCurPeakCol);
+		MidRockMain->SetVectorParameterValue(TEXT("BiomeWeights"), GCurBiomeWeights);
 		MidRockMain->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
 		MidRockMain->SetScalarParameterValue(TEXT("Metallic"), CurRockMetal);
 		MidRockMain->SetScalarParameterValue(TEXT("SeaLevelZ"), SeaSurfaceZ);
+	}
+	if (MidAccentTop)
+	{
+		MidAccentTop->SetVectorParameterValue(TEXT("WaterDeepColor"), CurTerrainCol);
+		MidAccentTop->SetVectorParameterValue(TEXT("WaterCrestColor"), CurTerrainCol * 2.1f + FLinearColor(0.02f, 0.08f, 0.12f, 0.0f));
+		MidAccentTop->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
 	}
 	if (MidCloud)
 	{

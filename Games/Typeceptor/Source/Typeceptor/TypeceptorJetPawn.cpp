@@ -355,26 +355,26 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	JetMesh->SetRelativeLocation(FVector(-RecoilKick * 56.0f, State.CurrentOffsetY, State.CurrentOffsetZ) + ShakeOffset);
 	JetMesh->SetRelativeRotation(FRotator(PitchDeg, YawDeg, RollDeg));
 
-	// Realistic WS-15 Twin Mach-Diamond Afterburner Plume Scaling
-	const float Flicker = 0.94f + 0.12f * FMath::Sin(FlightTime * 68.0f);
+	// Realistic Daytime WS-10C / WS-15 Twin Inner-Throat Mach-Diamond Afterburner Plume Scaling
+	const float Flicker = 0.95f + 0.10f * FMath::Sin(FlightTime * 68.0f);
 	const float HighGThrust = FMath::Clamp(FMath::Abs(RollDeg) / 48.0f, 0.0f, 1.0f);
-	const float PlumeLength = (0.68f + SmoothedIntensity * 0.72f + HighGThrust * 0.25f + RecoilKick * 0.35f) * Flicker;
-	const float PlumeRadius = (0.82f + SmoothedIntensity * 0.18f + RecoilKick * 0.12f) * Flicker;
+	const float PlumeLength = (0.62f + SmoothedIntensity * 0.58f + HighGThrust * 0.22f + RecoilKick * 0.30f) * Flicker;
+	const float PlumeRadius = (0.76f + SmoothedIntensity * 0.14f + RecoilKick * 0.10f) * Flicker;
 	AfterburnerLeft->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
 	AfterburnerRight->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
-	ThrusterGlowLight->SetIntensity((14000.0f + SmoothedIntensity * 22000.0f + RecoilKick * 14000.0f) * Flicker);
+	ThrusterGlowLight->SetIntensity((3800.0f + SmoothedIntensity * 6500.0f + RecoilKick * 4500.0f) * Flicker);
 
-	// Realistic High-G Wingtip Condensation Vapor Vortices (only during steep >20-deg turns or rolls!)
-	const float VortexAlpha = FMath::Max(bInBarrelRoll ? 0.85f : 0.0f,
-		FMath::GetMappedRangeValueClamped(FVector2D(20.0f, 48.0f), FVector2D(0.0f, 0.85f), FMath::Abs(RollDeg)));
-	const bool bShowVortex = (VortexAlpha > 0.06f);
+	// Authentic Airshow Wingtip Condensation Vapor Streamers (like CCAS 2022 J-20 high-G banking photo!)
+	const float VortexAlpha = FMath::Max(bInBarrelRoll ? 0.90f : 0.0f,
+		FMath::GetMappedRangeValueClamped(FVector2D(10.0f, 40.0f), FVector2D(0.0f, 0.90f), FMath::Abs(RollDeg)));
+	const bool bShowVortex = (VortexAlpha > 0.05f);
 	if (State.WingtipTrailLeft.IsValid() && State.WingtipTrailRight.IsValid())
 	{
 		State.WingtipTrailLeft->SetVisibility(bShowVortex);
 		State.WingtipTrailRight->SetVisibility(bShowVortex);
 		if (bShowVortex)
 		{
-			const FVector VortexScale(2.2f + VortexAlpha * 2.6f, 0.032f + VortexAlpha * 0.038f, 0.032f + VortexAlpha * 0.038f);
+			const FVector VortexScale(2.6f + VortexAlpha * 3.0f, 0.022f + VortexAlpha * 0.028f, 0.022f + VortexAlpha * 0.028f);
 			State.WingtipTrailLeft->SetRelativeScale3D(VortexScale);
 			State.WingtipTrailRight->SetRelativeScale3D(VortexScale);
 		}
