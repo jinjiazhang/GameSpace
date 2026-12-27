@@ -30,6 +30,7 @@ public:
 
 	bool HandleMouseClick(const FVector2D& ScreenPos);
 	bool HandleViewportTouch(const FVector2D& ViewportPos);
+	FVector2D ViewportToCanvasPos(const FVector2D& ViewportPos) const;
 	void ToggleVirtualKeyboard();
 	void SetVirtualKeyboardEnabled(bool bEnable);
 	bool IsVirtualKeyboardEnabled() const { return bVirtualKeyboardEnabled; }
@@ -108,6 +109,7 @@ private:
 	float SafeTopInset = 16.0f;
 	float SafeBottomInset = 14.0f;
 	FVector2D LastCanvasSize = FVector2D(1920.0f, 1080.0f);
+	FMatrix ViewportToCanvasMatrix = FMatrix::Identity;
 	FString LastPressedVirtualKey;
 	double LastPressedVirtualKeyTime = -10.0;
 };

@@ -5,6 +5,7 @@
 #include "TypeceptorEnemy.h"
 #include "TypeceptorWordLibrary.h"
 #include "Engine/Canvas.h"
+#include "CanvasTypes.h"
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -134,20 +135,15 @@ bool ATypeceptorHUD::HandleMouseClick(const FVector2D& ScreenPos)
 	return false;
 }
 
+FVector2D ATypeceptorHUD::ViewportToCanvasPos(const FVector2D& ViewportPos) const
+{
+	const FVector LocalPos = ViewportToCanvasMatrix.TransformPosition(FVector(ViewportPos.X, ViewportPos.Y, 0.0f));
+	return FVector2D(LocalPos.X, LocalPos.Y);
+}
+
 bool ATypeceptorHUD::HandleViewportTouch(const FVector2D& ViewportPos)
 {
-	FVector2D MappedPos = ViewportPos;
-	if (GEngine && GEngine->GameViewport && LastCanvasSize.X > 1.0f && LastCanvasSize.Y > 1.0f)
-	{
-		FVector2D VpSize(0.0f, 0.0f);
-		GEngine->GameViewport->GetViewportSize(VpSize);
-		if (VpSize.X > 1.0f && VpSize.Y > 1.0f)
-		{
-			MappedPos.X = ViewportPos.X * (LastCanvasSize.X / VpSize.X);
-			MappedPos.Y = ViewportPos.Y * (LastCanvasSize.Y / VpSize.Y);
-		}
-	}
-	return HandleMouseClick(MappedPos);
+	return HandleMouseClick(ViewportToCanvasPos(ViewportPos));
 }
 
 void ATypeceptorHUD::ToggleVirtualKeyboard()
@@ -227,6 +223,18 @@ void ATypeceptorHUD::DrawHUD()
 	const float W = Canvas->ClipX;
 	const float H = Canvas->ClipY;
 	LastCanvasSize = FVector2D(W, H);
+	if (Canvas->Canvas)
+	{
+		// UGameViewportClient::Draw calls CanvasObject->ApplySafeZoneTransform() before DrawHUD(),
+		// pushing a translation (e.g. Dynamic Island top inset) onto FCanvas while shrinking ClipX/ClipY.
+		// Inverting FCanvas::GetTransform() maps physical viewport touch/mouse pixels to exact DrawHUD coordinates!
+		ViewportToCanvasMatrix = Canvas->Canvas->GetTransform().InverseFast();
+	}
+	else
+	{
+		ViewportToCanvasMatrix = FMatrix::Identity;
+	}
+
 	bIsPortraitLayout = (H > W);
 	UiScale = bIsPortraitLayout
 		? FMath::Clamp(W / 920.0f, 0.72f, 1.35f)
@@ -235,12 +243,13 @@ void ATypeceptorHUD::DrawHUD()
 	const bool bShowVirtualKeyboard = bVirtualKeyboardEnabled
 		&& (GM->GetGamePhase() == ETypeceptorGamePhase::Combat || GM->GetGamePhase() == ETypeceptorGamePhase::GameOver);
 
+	const bool bEngineAppliedSafeZone = (Canvas->UnsafeSizeY > Canvas->SizeY) || (Canvas->UnsafeSizeX > Canvas->SizeX);
 #if PLATFORM_IOS
-	SafeTopInset = bIsPortraitLayout ? FMath::Max(54.0f * UiScale, H * 0.064f) : (20.0f * UiScale);
-	SafeBottomInset = bIsPortraitLayout ? FMath::Max(28.0f * UiScale, H * 0.034f) : (18.0f * UiScale);
+	SafeTopInset = bEngineAppliedSafeZone ? (10.0f * UiScale) : (bIsPortraitLayout ? FMath::Max(54.0f * UiScale, H * 0.064f) : (20.0f * UiScale));
+	SafeBottomInset = bEngineAppliedSafeZone ? (8.0f * UiScale) : (bIsPortraitLayout ? FMath::Max(28.0f * UiScale, H * 0.034f) : (18.0f * UiScale));
 #else
-	SafeTopInset = bIsPortraitLayout ? (28.0f * UiScale) : 16.0f;
-	SafeBottomInset = bIsPortraitLayout ? (22.0f * UiScale) : (14.0f * UiScale);
+	SafeTopInset = bIsPortraitLayout ? (18.0f * UiScale) : 16.0f;
+	SafeBottomInset = bIsPortraitLayout ? (14.0f * UiScale) : (14.0f * UiScale);
 #endif
 
 	const float BottomSafePad = SafeBottomInset;
@@ -258,7 +267,7 @@ void ATypeceptorHUD::DrawHUD()
 		float MX = 0.f, MY = 0.f;
 		if (PC->GetMousePosition(MX, MY))
 		{
-			MousePos = FVector2D(MX, MY);
+			MousePos = ViewportToCanvasPos(FVector2D(MX, MY));
 			bHasMouse = true;
 		}
 	}

@@ -157,7 +157,7 @@ void ATypeceptorPlayerController::HandleLeftMouseClick()
 	{
 		if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
 		{
-			TypeHUD->HandleMouseClick(FVector2D(MouseX, MouseY));
+			TypeHUD->HandleViewportTouch(FVector2D(MouseX, MouseY));
 		}
 	}
 
