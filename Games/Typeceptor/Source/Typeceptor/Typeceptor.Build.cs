@@ -30,5 +30,9 @@ public class Typeceptor : ModuleRules
 		{
 			PublicSystemLibraries.AddRange(new string[] { "sapi.lib", "ole32.lib" });
 		}
+		else if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)
+		{
+			PublicFrameworks.Add("AVFoundation");
+		}
 	}
 }

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 /**
- * Offline English Word Pronunciation Engine (Windows SAPI en-US TTS + Custom WAV override).
+ * Offline English Word Pronunciation Engine (Windows SAPI / macOS & iOS AVSpeechSynthesizer en-US TTS).
  * Automatically pronounces ANY English word added to Content/WordLists/WordList_Grade3.csv!
  */
 class TYPECEPTOR_API FTypeceptorSpeechEngine

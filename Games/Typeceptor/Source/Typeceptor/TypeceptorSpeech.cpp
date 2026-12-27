@@ -9,6 +9,14 @@
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include <sapi.h>
 #include "Windows/HideWindowsPlatformTypes.h"
+#elif PLATFORM_MAC || PLATFORM_IOS
+#include "Apple/PreAppleSystemHeaders.h"
+#pragma push_macro("FVector")
+#define FVector AppleCarbonFVector
+#import <AVFoundation/AVFoundation.h>
+#import <dispatch/dispatch.h>
+#pragma pop_macro("FVector")
+#include "Apple/PostAppleSystemHeaders.h"
 #endif
 
 namespace
@@ -154,6 +162,122 @@ namespace
 	};
 
 	FTypeceptorSpeechWorker* GSpeechWorker = nullptr;
+#elif PLATFORM_MAC || PLATFORM_IOS
+	/**
+	 * Native Apple Speech Engine (macOS & iOS) using AVFoundation's AVSpeechSynthesizer.
+	 * Runs on a dedicated serial GCD queue so the UE5 Game Thread never stalls,
+	 * and supports immediate interruption when a new word arrives.
+	 */
+	class FTypeceptorAppleSpeechWorker final
+	{
+	public:
+		FTypeceptorAppleSpeechWorker()
+		{
+			SpeechQueue = dispatch_queue_create("com.typeceptor.speech", DISPATCH_QUEUE_SERIAL);
+			dispatch_async(SpeechQueue, ^{
+				@autoreleasepool
+				{
+					Synthesizer = [[AVSpeechSynthesizer alloc] init];
+#if PLATFORM_IOS
+					if (@available(iOS 13.0, *))
+					{
+						Synthesizer.usesApplicationAudioSession = YES;
+					}
+#endif
+					AVSpeechSynthesisVoice* Voice = [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
+					if (Voice != nil)
+					{
+#if !__has_feature(objc_arc)
+						CachedVoice = [Voice retain];
+#else
+						CachedVoice = Voice;
+#endif
+					}
+				}
+			});
+		}
+
+		~FTypeceptorAppleSpeechWorker()
+		{
+			if (SpeechQueue != nil)
+			{
+				dispatch_sync(SpeechQueue, ^{
+					@autoreleasepool
+					{
+						if (Synthesizer != nil)
+						{
+							if ([Synthesizer isSpeaking])
+							{
+								[Synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+							}
+#if !__has_feature(objc_arc)
+							[Synthesizer release];
+#endif
+							Synthesizer = nil;
+						}
+						if (CachedVoice != nil)
+						{
+#if !__has_feature(objc_arc)
+							[CachedVoice release];
+#endif
+							CachedVoice = nil;
+						}
+					}
+				});
+#if !__has_feature(objc_arc)
+				dispatch_release(SpeechQueue);
+#endif
+				SpeechQueue = nil;
+			}
+		}
+
+		void EnqueueWord(const FString& InWord)
+		{
+			if (SpeechQueue == nil || InWord.IsEmpty())
+			{
+				return;
+			}
+
+			const FString WordCopy = InWord;
+			dispatch_async(SpeechQueue, ^{
+				@autoreleasepool
+				{
+					if (Synthesizer == nil)
+					{
+						return;
+					}
+
+					if ([Synthesizer isSpeaking])
+					{
+						[Synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+					}
+
+					NSString* NsWord = [NSString stringWithUTF8String:TCHAR_TO_UTF8(*WordCopy)];
+					if (NsWord == nil || [NsWord length] == 0)
+					{
+						return;
+					}
+
+					AVSpeechUtterance* Utterance = [AVSpeechUtterance speechUtteranceWithString:NsWord];
+					if (CachedVoice != nil)
+					{
+						Utterance.voice = CachedVoice;
+					}
+					Utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.88f;
+					Utterance.pitchMultiplier = 1.0f;
+					Utterance.volume = 1.0f;
+					[Synthesizer speakUtterance:Utterance];
+				}
+			});
+		}
+
+	private:
+		dispatch_queue_t SpeechQueue = nil;
+		AVSpeechSynthesizer* Synthesizer = nil;
+		AVSpeechSynthesisVoice* CachedVoice = nil;
+	};
+
+	FTypeceptorAppleSpeechWorker* GSpeechWorker = nullptr;
 #endif
 	FString GLastSpokenWord;
 	double GLastSpokenTime = 0.0;
@@ -166,12 +290,17 @@ void FTypeceptorSpeechEngine::Initialize()
 	{
 		GSpeechWorker = new FTypeceptorSpeechWorker();
 	}
+#elif PLATFORM_MAC || PLATFORM_IOS
+	if (!GSpeechWorker)
+	{
+		GSpeechWorker = new FTypeceptorAppleSpeechWorker();
+	}
 #endif
 }
 
 void FTypeceptorSpeechEngine::Shutdown()
 {
-#if PLATFORM_WINDOWS
+#if PLATFORM_WINDOWS || PLATFORM_MAC || PLATFORM_IOS
 	if (GSpeechWorker)
 	{
 		delete GSpeechWorker;
@@ -208,7 +337,7 @@ void FTypeceptorSpeechEngine::SpeakEnglishWord(const UObject* WorldContext, cons
 		return;
 	}
 
-#if PLATFORM_WINDOWS
+#if PLATFORM_WINDOWS || PLATFORM_MAC || PLATFORM_IOS
 	Initialize();
 	if (GSpeechWorker)
 	{
