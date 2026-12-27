@@ -29,6 +29,7 @@ public:
 	virtual void DrawHUD() override;
 
 	bool HandleMouseClick(const FVector2D& ScreenPos);
+	bool HandleViewportTouch(const FVector2D& ViewportPos);
 	void ToggleVirtualKeyboard();
 	void SetVirtualKeyboardEnabled(bool bEnable);
 	bool IsVirtualKeyboardEnabled() const { return bVirtualKeyboardEnabled; }
@@ -104,6 +105,9 @@ private:
 	bool bIsPortraitLayout = false;
 	float TopReservedHeight = 104.0f;
 	float BottomReservedHeight = 128.0f;
+	float SafeTopInset = 16.0f;
+	float SafeBottomInset = 14.0f;
+	FVector2D LastCanvasSize = FVector2D(1920.0f, 1080.0f);
 	FString LastPressedVirtualKey;
 	double LastPressedVirtualKeyTime = -10.0;
 };

@@ -12,6 +12,14 @@ class TYPECEPTOR_API ATypeceptorPlayerController : public APlayerController
 public:
 	ATypeceptorPlayerController();
 
+	using Super::InputTouch;
+	virtual bool InputTouch(
+		const FTouchId TouchId,
+		const ETouchType::Type Type,
+		const FVector2D& TouchLocation,
+		const float Force,
+		const uint64 Timestamp) override;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
@@ -22,7 +30,6 @@ private:
 	void HandleBackspaceKey();
 	void HandleClearKey();
 	void HandleLeftMouseClick();
-	void HandleTouchPressed(ETouchIndex::Type FingerIndex, FVector Location);
 
 	double LastTouchPressTime = -10.0;
 };

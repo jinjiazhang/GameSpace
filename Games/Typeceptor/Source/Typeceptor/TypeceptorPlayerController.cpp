@@ -23,6 +23,9 @@ void ATypeceptorPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Explicitly disable UE's built-in virtual thumbstick overlay so touch presses go straight to HUD & virtual keyboard!
+	ActivateTouchInterface(nullptr);
+
 	FInputModeGameAndUI InputMode;
 	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	InputMode.SetHideCursorDuringCapture(false);
@@ -90,9 +93,6 @@ void ATypeceptorPlayerController::SetupInputComponent()
 	ClickBinding.bConsumeInput = false;
 	ClickBinding.KeyDelegate.GetDelegateForManualSet().BindUObject(this, &ATypeceptorPlayerController::HandleLeftMouseClick);
 	InputComponent->KeyBindings.Add(MoveTemp(ClickBinding));
-
-	// Touch input routes directly to HUD interactive buttons & in-game virtual keyboard on iPad/mobile!
-	InputComponent->BindTouch(IE_Pressed, this, &ATypeceptorPlayerController::HandleTouchPressed);
 }
 
 void ATypeceptorPlayerController::HandleLetterKey(FKey PressedKey)
@@ -167,12 +167,23 @@ void ATypeceptorPlayerController::HandleLeftMouseClick()
 	}
 }
 
-void ATypeceptorPlayerController::HandleTouchPressed(ETouchIndex::Type FingerIndex, FVector Location)
+bool ATypeceptorPlayerController::InputTouch(
+	const FTouchId TouchId,
+	const ETouchType::Type Type,
+	const FVector2D& TouchLocation,
+	const float Force,
+	const uint64 Timestamp)
 {
-	LastTouchPressTime = FPlatformTime::Seconds();
-
-	if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
+	if (Type == ETouchType::Began)
 	{
-		TypeHUD->HandleMouseClick(FVector2D(Location.X, Location.Y));
+		LastTouchPressTime = FPlatformTime::Seconds();
+		if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
+		{
+			if (TypeHUD->HandleViewportTouch(TouchLocation))
+			{
+				return true;
+			}
+		}
 	}
+	return Super::InputTouch(TouchId, Type, TouchLocation, Force, Timestamp);
 }

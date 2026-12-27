@@ -100,6 +100,9 @@ void ATypeceptorGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ATypeceptorGameMode::EnsureSkyEnvironment()
 {
+#if PLATFORM_IOS || PLATFORM_ANDROID
+	GAreScreenMessagesEnabled = false;
+#endif
 	UWorld* World = GetWorld();
 	if (!World) return;
 

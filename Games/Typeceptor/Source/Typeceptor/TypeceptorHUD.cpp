@@ -7,6 +7,7 @@
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
@@ -133,6 +134,22 @@ bool ATypeceptorHUD::HandleMouseClick(const FVector2D& ScreenPos)
 	return false;
 }
 
+bool ATypeceptorHUD::HandleViewportTouch(const FVector2D& ViewportPos)
+{
+	FVector2D MappedPos = ViewportPos;
+	if (GEngine && GEngine->GameViewport && LastCanvasSize.X > 1.0f && LastCanvasSize.Y > 1.0f)
+	{
+		FVector2D VpSize(0.0f, 0.0f);
+		GEngine->GameViewport->GetViewportSize(VpSize);
+		if (VpSize.X > 1.0f && VpSize.Y > 1.0f)
+		{
+			MappedPos.X = ViewportPos.X * (LastCanvasSize.X / VpSize.X);
+			MappedPos.Y = ViewportPos.Y * (LastCanvasSize.Y / VpSize.Y);
+		}
+	}
+	return HandleMouseClick(MappedPos);
+}
+
 void ATypeceptorHUD::ToggleVirtualKeyboard()
 {
 	bVirtualKeyboardEnabled = !bVirtualKeyboardEnabled;
@@ -209,19 +226,29 @@ void ATypeceptorHUD::DrawHUD()
 
 	const float W = Canvas->ClipX;
 	const float H = Canvas->ClipY;
+	LastCanvasSize = FVector2D(W, H);
 	bIsPortraitLayout = (H > W);
 	UiScale = bIsPortraitLayout
-		? FMath::Clamp(W / 920.0f, 0.72f, 1.25f)
+		? FMath::Clamp(W / 920.0f, 0.72f, 1.35f)
 		: FMath::Clamp(W / 1440.0f, 0.88f, 1.45f);
 
 	const bool bShowVirtualKeyboard = bVirtualKeyboardEnabled
 		&& (GM->GetGamePhase() == ETypeceptorGamePhase::Combat || GM->GetGamePhase() == ETypeceptorGamePhase::GameOver);
-	const float BottomSafePad = bIsPortraitLayout ? 24.0f * UiScale : 14.0f * UiScale;
+
+#if PLATFORM_IOS
+	SafeTopInset = bIsPortraitLayout ? FMath::Max(54.0f * UiScale, H * 0.064f) : (20.0f * UiScale);
+	SafeBottomInset = bIsPortraitLayout ? FMath::Max(28.0f * UiScale, H * 0.034f) : (18.0f * UiScale);
+#else
+	SafeTopInset = bIsPortraitLayout ? (28.0f * UiScale) : 16.0f;
+	SafeBottomInset = bIsPortraitLayout ? (22.0f * UiScale) : (14.0f * UiScale);
+#endif
+
+	const float BottomSafePad = SafeBottomInset;
 	const float KeyboardH = bShowVirtualKeyboard ? GetVirtualKeyboardHeight(W, H, bIsPortraitLayout) : 0.0f;
 	const float DeckH = bIsPortraitLayout ? 82.0f * UiScale : 96.0f * UiScale;
 	const float PortraitUtilityRowH = bIsPortraitLayout ? 46.0f * UiScale : 0.0f;
 
-	TopReservedHeight = bIsPortraitLayout ? 174.0f * UiScale : 104.0f * UiScale;
+	TopReservedHeight = bIsPortraitLayout ? (SafeTopInset + 144.0f * UiScale) : 104.0f * UiScale;
 	BottomReservedHeight = BottomSafePad + DeckH + PortraitUtilityRowH + (bShowVirtualKeyboard ? (KeyboardH + 12.0f * UiScale) : 16.0f * UiScale);
 
 	FVector2D MousePos(-9999.f, -9999.f);
@@ -367,7 +394,7 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 	if (bIsPortraitLayout)
 	{
 		const float Pad = 16.0f * UiScale;
-		const float TopY = 28.0f * UiScale;
+		const float TopY = SafeTopInset;
 		const float FullW = W - Pad * 2.0f;
 		const float WaveBoxH = 54.0f * UiScale;
 
@@ -699,7 +726,7 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 	const FString& Buf = GM->GetInputBuffer();
 	const bool bShowKeyboard = bVirtualKeyboardEnabled
 		&& (GM->GetGamePhase() == ETypeceptorGamePhase::Combat || GM->GetGamePhase() == ETypeceptorGamePhase::GameOver);
-	const float BottomSafePad = bIsPortraitLayout ? 24.0f * UiScale : 14.0f * UiScale;
+	const float BottomSafePad = SafeBottomInset;
 	const float KeyboardH = bShowKeyboard ? GetVirtualKeyboardHeight(W, H, bIsPortraitLayout) : 0.0f;
 
 	const float BarW = bIsPortraitLayout
