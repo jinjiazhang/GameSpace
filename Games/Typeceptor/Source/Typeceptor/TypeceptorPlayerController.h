@@ -22,4 +22,7 @@ private:
 	void HandleBackspaceKey();
 	void HandleClearKey();
 	void HandleLeftMouseClick();
+	void HandleTouchPressed(ETouchIndex::Type FingerIndex, FVector Location);
+
+	double LastTouchPressTime = -10.0;
 };

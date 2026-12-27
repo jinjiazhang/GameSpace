@@ -29,13 +29,18 @@ public:
 	virtual void DrawHUD() override;
 
 	bool HandleMouseClick(const FVector2D& ScreenPos);
+	void ToggleVirtualKeyboard();
+	void SetVirtualKeyboardEnabled(bool bEnable);
+	bool IsVirtualKeyboardEnabled() const { return bVirtualKeyboardEnabled; }
 
 private:
 	void DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float H);
 	void DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse);
 	void DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse);
+	void DrawVirtualKeyboard(ATypeceptorGameMode* GM, float W, float H, float KeyboardY, float KeyboardH, const FVector2D& MousePos, bool bHasMouse);
 	void DrawUpgradeSelectionOverlay(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse);
 	void DrawDebriefingOverlay(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse);
+	float GetVirtualKeyboardHeight(float W, float H, bool bPortrait) const;
 
 	void RegisterButton(const FBox2D& Bounds, TFunction<void()> Callback);
 	void DrawBoxWithBorder(float X, float Y, float Width, float Height, const FLinearColor& FillCol, const FLinearColor& BorderCol, float BorderThickness = 2.0f);
@@ -95,4 +100,10 @@ private:
 
 	TArray<FTypeceptorHudButton> FrameButtons;
 	float UiScale = 1.0f;
+	bool bVirtualKeyboardEnabled = false;
+	bool bIsPortraitLayout = false;
+	float TopReservedHeight = 104.0f;
+	float BottomReservedHeight = 128.0f;
+	FString LastPressedVirtualKey;
+	double LastPressedVirtualKeyTime = -10.0;
 };

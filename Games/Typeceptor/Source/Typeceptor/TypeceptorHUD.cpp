@@ -82,6 +82,12 @@ void ATypeceptorHUD::BeginPlay()
 	GLastHudTime = FPlatformTime::Seconds();
 	GLastSeenKills = 0;
 
+#if PLATFORM_IOS || PLATFORM_ANDROID
+	bVirtualKeyboardEnabled = true;
+#else
+	bVirtualKeyboardEnabled = false;
+#endif
+
 	// Composite Roboto includes RobotoBold for crisp lowercase a-z AND DroidSansFallback for Simplified Chinese!
 	VectorFontObject = LoadObject<UFont>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
 	if (!VectorFontObject && GEngine)
@@ -125,6 +131,23 @@ bool ATypeceptorHUD::HandleMouseClick(const FVector2D& ScreenPos)
 		}
 	}
 	return false;
+}
+
+void ATypeceptorHUD::ToggleVirtualKeyboard()
+{
+	bVirtualKeyboardEnabled = !bVirtualKeyboardEnabled;
+}
+
+void ATypeceptorHUD::SetVirtualKeyboardEnabled(bool bEnable)
+{
+	bVirtualKeyboardEnabled = bEnable;
+}
+
+float ATypeceptorHUD::GetVirtualKeyboardHeight(float W, float H, bool bPortrait) const
+{
+	return bPortrait
+		? FMath::Clamp(H * 0.255f, 220.0f * UiScale, 320.0f * UiScale)
+		: FMath::Clamp(H * 0.27f, 210.0f * UiScale, 285.0f * UiScale);
 }
 
 void ATypeceptorHUD::RegisterButton(const FBox2D& Bounds, TFunction<void()> Callback)
@@ -186,7 +209,20 @@ void ATypeceptorHUD::DrawHUD()
 
 	const float W = Canvas->ClipX;
 	const float H = Canvas->ClipY;
-	UiScale = FMath::Clamp(W / 1440.0f, 0.88f, 1.45f);
+	bIsPortraitLayout = (H > W);
+	UiScale = bIsPortraitLayout
+		? FMath::Clamp(W / 920.0f, 0.72f, 1.25f)
+		: FMath::Clamp(W / 1440.0f, 0.88f, 1.45f);
+
+	const bool bShowVirtualKeyboard = bVirtualKeyboardEnabled
+		&& (GM->GetGamePhase() == ETypeceptorGamePhase::Combat || GM->GetGamePhase() == ETypeceptorGamePhase::GameOver);
+	const float BottomSafePad = bIsPortraitLayout ? 24.0f * UiScale : 14.0f * UiScale;
+	const float KeyboardH = bShowVirtualKeyboard ? GetVirtualKeyboardHeight(W, H, bIsPortraitLayout) : 0.0f;
+	const float DeckH = bIsPortraitLayout ? 82.0f * UiScale : 96.0f * UiScale;
+	const float PortraitUtilityRowH = bIsPortraitLayout ? 46.0f * UiScale : 0.0f;
+
+	TopReservedHeight = bIsPortraitLayout ? 174.0f * UiScale : 104.0f * UiScale;
+	BottomReservedHeight = BottomSafePad + DeckH + PortraitUtilityRowH + (bShowVirtualKeyboard ? (KeyboardH + 12.0f * UiScale) : 16.0f * UiScale);
 
 	FVector2D MousePos(-9999.f, -9999.f);
 	bool bHasMouse = false;
@@ -208,15 +244,17 @@ void ATypeceptorHUD::DrawHUD()
 		const float BankRad = FMath::DegreesToRadians(-RollDeg * 0.45f);
 		const float CosR = FMath::Cos(BankRad);
 		const float SinR = FMath::Sin(BankRad);
-		const FVector2D ScreenMid(W * 0.5f, H * 0.49f);
+		const FVector2D ScreenMid(W * 0.5f, bIsPortraitLayout ? (TopReservedHeight + (H - TopReservedHeight - BottomReservedHeight) * 0.52f) : (H * 0.49f));
 
 		// Subtle translucent cyan fighter pitch/roll horizon bars on left & right wings of HUD
 		const FColor HorizonCol = FLinearColor(0.18f, 0.90f, 1.0f, 0.28f).ToFColor(true);
+		const float HorizonInner = bIsPortraitLayout ? 190.f * UiScale : 310.f * UiScale;
+		const float HorizonOuter = bIsPortraitLayout ? 255.f * UiScale : 395.f * UiScale;
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
-			const FVector2D P0(Side * 310.f * UiScale, 0.f);
-			const FVector2D P1(Side * 395.f * UiScale, 0.f);
-			const FVector2D P2(Side * 310.f * UiScale, 16.f * UiScale);
+			const FVector2D P0(Side * HorizonInner, 0.f);
+			const FVector2D P1(Side * HorizonOuter, 0.f);
+			const FVector2D P2(Side * HorizonInner, 16.f * UiScale);
 			auto RotPt = [&](const FVector2D& P)
 			{
 				return FVector2D(ScreenMid.X + P.X * CosR - P.Y * SinR, ScreenMid.Y + P.X * SinR + P.Y * CosR);
@@ -296,42 +334,87 @@ void ATypeceptorHUD::DrawHUD()
 	}
 
 	DrawBottomFireControlDeck(GM, W, H, MousePos, bHasMouse);
+	if (bShowVirtualKeyboard)
+	{
+		const float KeyboardY = H - BottomSafePad - KeyboardH;
+		DrawVirtualKeyboard(GM, W, H, KeyboardY, KeyboardH, MousePos, bHasMouse);
+	}
 
 	if (GM->GetStatusBannerAlpha() > 0.01f && !GM->GetStatusBannerText().IsEmpty())
 	{
 		const float Alpha = GM->GetStatusBannerAlpha();
 		FLinearColor Col = GM->GetStatusBannerColor();
 		Col.A = Alpha;
-		const FVector2D TxtSz = MeasureVectorText(GM->GetStatusBannerText(), 17, 0.5f, false);
+		const FVector2D TxtSz = MeasureVectorText(GM->GetStatusBannerText(), bIsPortraitLayout ? 15 : 17, 0.5f, false);
 		const float BX = W * 0.5f - TxtSz.X * 0.5f - 24.f;
-		const float BY = 78.0f * UiScale;
+		const float BY = bIsPortraitLayout ? (TopReservedHeight + 6.0f * UiScale) : (78.0f * UiScale);
 		DrawBoxWithBorder(BX, BY, TxtSz.X + 48.f, TxtSz.Y + 18.f, FLinearColor(0.01f, 0.03f, 0.07f, 0.90f * Alpha), Col, 2.0f);
-		DrawVectorText(GM->GetStatusBannerText(), W * 0.5f - TxtSz.X * 0.5f, BY + 9.f, 17, Col, true, 0.5f, false);
+		DrawVectorText(GM->GetStatusBannerText(), W * 0.5f - TxtSz.X * 0.5f, BY + 9.f, bIsPortraitLayout ? 15 : 17, Col, true, 0.5f, false);
 	}
 }
 
 void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float H)
 {
+	const float HullPct = FMath::Clamp(GM->GetPlayerHull() / FMath::Max(1.0f, GM->GetMaxPlayerHull()), 0.0f, 1.0f);
+	const FLinearColor HullCol = (HullPct > 0.40f) ? FLinearColor(0.24f, 0.96f, 0.62f) : FLinearColor(1.0f, 0.25f, 0.20f);
+	const float EnPct = FMath::Clamp(GM->GetTacticalEnergy() / 80.0f, 0.0f, 1.0f);
+	const int32 Cleared = GM->GetWaveClearedCount();
+	const int32 Quota = FMath::Max(1, GM->GetWaveTotalQuota());
+	const FString BiomeStr = GM->GetCurrentBiomeName();
+	const float WavePct = FMath::Clamp(static_cast<float>(Cleared) / static_cast<float>(Quota), 0.0f, 1.0f);
+	const FLinearColor ComboCol = (GM->GetComboCount() >= 5) ? FLinearColor(1.0f, 0.78f, 0.15f) : FLinearColor(0.84f, 0.93f, 1.0f);
+
+	if (bIsPortraitLayout)
+	{
+		const float Pad = 16.0f * UiScale;
+		const float TopY = 28.0f * UiScale;
+		const float FullW = W - Pad * 2.0f;
+		const float WaveBoxH = 54.0f * UiScale;
+
+		const FString WaveStr = (GM->GetCurrentWave() % 5 == 0 && GM->GetCurrentWave() > 0)
+			? FString::Printf(TEXT("第 %d 关【%s · B-2】  进度 %d/%d  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
+			: FString::Printf(TEXT("第 %d 关【%s】  敌机 %d/%d  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
+		const FVector2D WaveSz = MeasureVectorText(WaveStr, 14, 0.3f, false);
+		DrawBoxWithBorder(Pad, TopY, FullW, WaveBoxH,
+			FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
+		DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, TopY + 8.0f * UiScale, 14, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.3f, false);
+		DrawRect(FLinearColor(0.08f, 0.14f, 0.22f, 0.9f), Pad + 14.f * UiScale, TopY + WaveBoxH - 13.f * UiScale, FullW - 28.f * UiScale, 6.f * UiScale);
+		DrawRect(FLinearColor(0.22f, 0.96f, 0.72f, 1.0f), Pad + 14.f * UiScale, TopY + WaveBoxH - 13.f * UiScale, (FullW - 28.f * UiScale) * WavePct, 6.f * UiScale);
+
+		const float Row2Y = TopY + WaveBoxH + 8.0f * UiScale;
+		const float Gap = 10.0f * UiScale;
+		const float HalfW = (FullW - Gap) * 0.5f;
+		const float SubH = 74.0f * UiScale;
+
+		DrawBoxWithBorder(Pad, Row2Y, HalfW, SubH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 1.8f);
+		DrawVectorText(FString::Printf(TEXT("装甲 %.0f/%.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 10.f * UiScale, Row2Y + 6.f * UiScale, 12, HullCol, true, 0.f, false);
+		DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 10.f * UiScale, Row2Y + 25.f * UiScale, HalfW - 20.f * UiScale, 9.f * UiScale);
+		DrawRect(HullCol, Pad + 10.f * UiScale, Row2Y + 25.f * UiScale, (HalfW - 20.f * UiScale) * HullPct, 9.f * UiScale);
+		DrawVectorText(FString::Printf(TEXT("热诱弹 %.0f%%"), FMath::Min(100.f, EnPct * 100.f)), Pad + 10.f * UiScale, Row2Y + 38.f * UiScale, 11, FLinearColor(0.95f, 0.80f, 0.30f), true, 0.f, false);
+		DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 10.f * UiScale, Row2Y + 56.f * UiScale, HalfW - 20.f * UiScale, 8.f * UiScale);
+		DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 10.f * UiScale, Row2Y + 56.f * UiScale, (HalfW - 20.f * UiScale) * EnPct, 8.f * UiScale);
+
+		const float RX = Pad + HalfW + Gap;
+		DrawBoxWithBorder(RX, Row2Y, HalfW, SubH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 1.8f);
+		DrawVectorText(FString::Printf(TEXT("速度 %.0f  准确 %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 10.f * UiScale, Row2Y + 12.f * UiScale, 12, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
+		DrawVectorText(FString::Printf(TEXT("连击 x%d  |  击落 %d"), GM->GetComboCount(), GM->GetTotalKills()), RX + 10.f * UiScale, Row2Y + 42.f * UiScale, 13, ComboCol, true, 0.f, false);
+		return;
+	}
+
 	const float Pad = 20.0f * UiScale;
 	const float PanelW = 325.0f * UiScale;
 	const float PanelH = 78.0f * UiScale;
 
 	DrawBoxWithBorder(Pad, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
 
-	const float HullPct = FMath::Clamp(GM->GetPlayerHull() / FMath::Max(1.0f, GM->GetMaxPlayerHull()), 0.0f, 1.0f);
-	const FLinearColor HullCol = (HullPct > 0.40f) ? FLinearColor(0.24f, 0.96f, 0.62f) : FLinearColor(1.0f, 0.25f, 0.20f);
 	DrawVectorText(FString::Printf(TEXT("歼-20 机体装甲  %.0f / %.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 14.f, 20.f, 13, HullCol, true, 0.f, false);
 	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 41.f * UiScale, PanelW - 28.f, 11.f * UiScale);
 	DrawRect(HullCol, Pad + 14.f, 41.f * UiScale, (PanelW - 28.f) * HullPct, 11.f * UiScale);
 
-	const float EnPct = FMath::Clamp(GM->GetTacticalEnergy() / 80.0f, 0.0f, 1.0f);
 	DrawVectorText(FString::Printf(TEXT("应急热诱弹充能  %.0f%%"), FMath::Min(100.f, EnPct * 100.f)), Pad + 14.f, 55.f * UiScale, 12, FLinearColor(0.95f, 0.80f, 0.30f), true, 0.f, false);
 	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 74.f * UiScale, PanelW - 28.f, 9.f * UiScale);
 	DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 14.f, 74.f * UiScale, (PanelW - 28.f) * EnPct, 9.f * UiScale);
 
-	const int32 Cleared = GM->GetWaveClearedCount();
-	const int32 Quota = FMath::Max(1, GM->GetWaveTotalQuota());
-	const FString BiomeStr = GM->GetCurrentBiomeName();
 	const FString WaveStr = (GM->GetCurrentWave() % 5 == 0 && GM->GetCurrentWave() > 0)
 		? FString::Printf(TEXT("第 %d 关 【%s · 拦截 B-2 幽灵】  |  进度 %d / %d  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
 		: FString::Printf(TEXT("第 %d 关 【%s】  |  拦截敌机 %d / %d 架  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
@@ -342,14 +425,12 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 		FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
 	DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, 22.f, 15, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.4f, false);
 
-	const float WavePct = FMath::Clamp(static_cast<float>(Cleared) / static_cast<float>(Quota), 0.0f, 1.0f);
 	DrawRect(FLinearColor(0.08f, 0.14f, 0.22f, 0.9f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, MidBoxW - 32.f, 6.f * UiScale);
 	DrawRect(FLinearColor(0.22f, 0.96f, 0.72f, 1.0f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, (MidBoxW - 32.f) * WavePct, 6.f * UiScale);
 
 	const float RX = W - PanelW - Pad;
 	DrawBoxWithBorder(RX, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
 	DrawVectorText(FString::Printf(TEXT("打字速度: %.0f 词/分   准确率: %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 14.f, 23.f, 13, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
-	const FLinearColor ComboCol = (GM->GetComboCount() >= 5) ? FLinearColor(1.0f, 0.78f, 0.15f) : FLinearColor(0.84f, 0.93f, 1.0f);
 	DrawVectorText(FString::Printf(TEXT("连击: x%d   |   已击落: %d 架"), GM->GetComboCount(), GM->GetTotalKills()), RX + 14.f, 52.f * UiScale, 14, ComboCol, true, 0.f, false);
 }
 
@@ -409,9 +490,11 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 			GLastKnownScreenPos.Add(Enemy, BodyScreen);
 		}
 
+		const float MinPlayY = TopReservedHeight + 12.0f * UiScale;
+		const float MaxPlayY = FMath::Max(MinPlayY + 120.0f * UiScale, H - BottomReservedHeight - 28.0f * UiScale);
 		const bool bOnScreen = bProjBody
 			&& BodyScreen.X >= 36.f && BodyScreen.X <= W - 36.f
-			&& BodyScreen.Y >= 56.f && BodyScreen.Y <= H - 96.f;
+			&& BodyScreen.Y >= 56.f && BodyScreen.Y <= MaxPlayY + 40.f;
 
 		if (!bOnScreen)
 		{
@@ -419,7 +502,7 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 			{
 				const FVector2D Clamped(
 					FMath::Clamp(BodyScreen.X, 95.0f, W - 95.0f),
-					FMath::Clamp(BodyScreen.Y, 125.0f, H - 175.0f));
+					FMath::Clamp(BodyScreen.Y, MinPlayY + 20.0f, MaxPlayY - 30.0f));
 				const FLinearColor WarnCol = (Enemy->EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 					? FLinearColor(1.0f, 0.22f, 0.16f, 0.85f + 0.15f * Pulse)
 					: FLinearColor(0.25f, 1.0f, 0.70f, 0.85f);
@@ -500,7 +583,7 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		const float RawY = FMath::Min(AnchorScreen.Y, BodyScreen.Y - Entry.ReticleSize * 0.48f) - Entry.EstPlateSize.Y * 0.45f - 8.0f * UiScale;
 		const FVector2D DesiredCenter(
 			FMath::Clamp(BodyScreen.X, Entry.EstPlateSize.X * 0.55f + 16.f, W - Entry.EstPlateSize.X * 0.55f - 16.f),
-			FMath::Clamp(RawY, 108.0f * UiScale, H - 160.0f * UiScale));
+			FMath::Clamp(RawY, MinPlayY, MaxPlayY));
 
 		// Smoothly damp 2D word plate coordinates so words stay steady & easy to read even while 3D jets pull 50-deg dogfight rolls!
 		if (FVector2D* PrevSmooth = GSmoothedPlateCenters.Find(Enemy))
@@ -535,8 +618,8 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 				if (DX < MinDX && DY < MinDY)
 				{
 					const float Push = (MinDY - DY) * 0.5f + 1.0f;
-					OnScreenTargets[i].LabelCenter.Y = FMath::Max(104.f * UiScale, OnScreenTargets[i].LabelCenter.Y - Push);
-					OnScreenTargets[j].LabelCenter.Y = FMath::Min(H - 154.f * UiScale, OnScreenTargets[j].LabelCenter.Y + Push);
+					OnScreenTargets[i].LabelCenter.Y = FMath::Max(TopReservedHeight + 8.0f * UiScale, OnScreenTargets[i].LabelCenter.Y - Push);
+					OnScreenTargets[j].LabelCenter.Y = FMath::Min(FMath::Max(TopReservedHeight + 120.0f * UiScale, H - BottomReservedHeight - 24.0f * UiScale), OnScreenTargets[j].LabelCenter.Y + Push);
 				}
 			}
 		}
@@ -614,10 +697,19 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse)
 {
 	const FString& Buf = GM->GetInputBuffer();
-	const float BarW = 580.0f * UiScale;
-	const float BarH = 96.0f * UiScale;
+	const bool bShowKeyboard = bVirtualKeyboardEnabled
+		&& (GM->GetGamePhase() == ETypeceptorGamePhase::Combat || GM->GetGamePhase() == ETypeceptorGamePhase::GameOver);
+	const float BottomSafePad = bIsPortraitLayout ? 24.0f * UiScale : 14.0f * UiScale;
+	const float KeyboardH = bShowKeyboard ? GetVirtualKeyboardHeight(W, H, bIsPortraitLayout) : 0.0f;
+
+	const float BarW = bIsPortraitLayout
+		? FMath::Min(W - 32.0f * UiScale, 680.0f * UiScale)
+		: 580.0f * UiScale;
+	const float BarH = bIsPortraitLayout ? 82.0f * UiScale : 96.0f * UiScale;
 	const float BarX = W * 0.5f - BarW * 0.5f;
-	const float BarY = H - BarH - 16.0f * UiScale;
+	const float BarY = bShowKeyboard
+		? (H - BottomSafePad - KeyboardH - BarH - 10.0f * UiScale)
+		: (H - BarH - BottomSafePad);
 
 	ATypeceptorEnemy* LockedEnemy = GM->FindExactLockedEnemy();
 	bool bExactLocked = (LockedEnemy != nullptr);
@@ -671,9 +763,11 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 	const FString SubHint = bExactLocked
 		? TEXT(">> 火控雷达已锁定并朗读！按【空格键】发射霹雳-15空空导弹！ <<")
-		: TEXT("歼-20 平显火控：完整输入单词 + 按【空格键】发射导弹  |  点击单词牌可听发音");
-	const FVector2D HintSz = MeasureVectorText(SubHint, 12, 0.3f, false);
-	DrawVectorText(SubHint, W * 0.5f - HintSz.X * 0.5f, BarY + BarH - 37.f * UiScale, 12, FrameTint, true, 0.3f, false);
+		: (bIsPortraitLayout
+			? TEXT("输入单词 + 按【发射/空格】开火  |  点击单词牌听发音")
+			: TEXT("歼-20 平显火控：完整输入单词 + 按【空格键】发射导弹  |  点击单词牌可听发音"));
+	const FVector2D HintSz = MeasureVectorText(SubHint, bIsPortraitLayout ? 11 : 12, 0.3f, false);
+	DrawVectorText(SubHint, W * 0.5f - HintSz.X * 0.5f, BarY + BarH - (bIsPortraitLayout ? 26.f : 37.f) * UiScale, bIsPortraitLayout ? 11 : 12, FrameTint, true, 0.3f, false);
 
 	if (!Buf.IsEmpty())
 	{
@@ -693,13 +787,54 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		});
 	}
 
+	// Toggleable Virtual Keyboard button (symmetric to Flare Pod on landscape, compact utility bar above deck on portrait)
+	{
+		const float KbBtnW = bIsPortraitLayout ? 148.0f * UiScale : 138.0f * UiScale;
+		const float KbBtnH = bIsPortraitLayout ? 38.0f * UiScale : 84.0f * UiScale;
+		const float KbBtnX = bIsPortraitLayout ? BarX : (BarX - KbBtnW - 14.0f * UiScale);
+		const float KbBtnY = bIsPortraitLayout ? (BarY - KbBtnH - 8.0f * UiScale) : (BarY + 6.0f * UiScale);
+		const FBox2D KbBtnBox(FVector2D(KbBtnX, KbBtnY), FVector2D(KbBtnX + KbBtnW, KbBtnY + KbBtnH));
+		const bool bKbHovered = bHasMouse && KbBtnBox.IsInside(MousePos);
+
+		const FLinearColor ActiveCol(0.24f, 0.92f, 1.0f);
+		const FLinearColor OffCol(0.56f, 0.72f, 0.84f);
+		const FLinearColor KbCol = bKbHovered ? FLinearColor::White : (bVirtualKeyboardEnabled ? ActiveCol : OffCol);
+		const FLinearColor KbBg = bKbHovered
+			? FLinearColor(0.14f, 0.24f, 0.34f, 0.96f)
+			: (bVirtualKeyboardEnabled ? FLinearColor(0.02f, 0.08f, 0.14f, 0.92f) : FLinearColor(0.01f, 0.04f, 0.07f, 0.78f));
+
+		DrawBoxWithBorder(KbBtnBox.Min.X, KbBtnBox.Min.Y, KbBtnW, KbBtnH, KbBg, KbCol, bKbHovered ? 2.5f : 1.8f);
+
+		if (bIsPortraitLayout)
+		{
+			const FString KbLbl = bVirtualKeyboardEnabled ? TEXT("虚拟键盘：开") : TEXT("虚拟键盘：关");
+			const FVector2D KbSz = MeasureVectorText(KbLbl, 13, 0.2f, false);
+			DrawVectorText(KbLbl, KbBtnBox.GetCenter().X - KbSz.X * 0.5f, KbBtnBox.GetCenter().Y - KbSz.Y * 0.5f, 13, KbCol, true, 0.2f, false);
+		}
+		else
+		{
+			const FString TopLbl = TEXT("虚拟键盘");
+			const FString StateLbl = bVirtualKeyboardEnabled ? TEXT("已开启 (点击关闭)") : TEXT("已关闭 (点击打开)");
+			const FVector2D TopSz = MeasureVectorText(TopLbl, 15, 0.3f, false);
+			const FVector2D StateSz = MeasureVectorText(StateLbl, 11, 0.1f, false);
+			DrawVectorText(TopLbl, KbBtnBox.GetCenter().X - TopSz.X * 0.5f, KbBtnBox.Min.Y + 18.0f * UiScale, 15, KbCol, true, 0.3f, false);
+			DrawVectorText(StateLbl, KbBtnBox.GetCenter().X - StateSz.X * 0.5f, KbBtnBox.Min.Y + 50.0f * UiScale, 11, KbCol, true, 0.1f, false);
+		}
+
+		RegisterButton(KbBtnBox, [this]()
+		{
+			ToggleVirtualKeyboard();
+		});
+	}
+
 	// Single Compact Realistic Emergency Countermeasure Pod (Flare ONLY — decoys incoming enemy missiles, never auto-kills fighters!)
 	{
-		const float PodW = 148.0f * UiScale;
-		const float PodH = 84.0f * UiScale;
-		const float PodX = BarX + BarW + 14.0f * UiScale;
+		const float PodW = bIsPortraitLayout ? 168.0f * UiScale : 148.0f * UiScale;
+		const float PodH = bIsPortraitLayout ? 38.0f * UiScale : 84.0f * UiScale;
+		const float PodX = bIsPortraitLayout ? (BarX + BarW - PodW) : (BarX + BarW + 14.0f * UiScale);
+		const float PodY = bIsPortraitLayout ? (BarY - PodH - 8.0f * UiScale) : (BarY + 6.0f * UiScale);
 		const bool bReady = GM->CanActivateSkill(ETypeceptorSkillId::Flare);
-		const FBox2D PodBox(FVector2D(PodX, BarY + 6.f * UiScale), FVector2D(PodX + PodW, BarY + 6.f * UiScale + PodH));
+		const FBox2D PodBox(FVector2D(PodX, PodY), FVector2D(PodX + PodW, PodY + PodH));
 		const bool bHovered = bReady && bHasMouse && PodBox.IsInside(MousePos);
 
 		const FLinearColor ReadyCol(1.0f, 0.76f, 0.18f);
@@ -707,18 +842,27 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		const FLinearColor BgCol = bHovered ? FLinearColor(0.16f, 0.22f, 0.28f, 0.96f) : FLinearColor(0.01f, 0.04f, 0.07f, bReady ? 0.90f : 0.58f);
 		DrawBoxWithBorder(PodBox.Min.X, PodBox.Min.Y, PodW, PodH, BgCol, PodCol, bHovered ? 2.8f : (bReady ? 2.0f : 1.2f));
 
-		if (TexIconFlare)
+		if (bIsPortraitLayout)
 		{
-			const float IcSz = 42.0f * UiScale;
-			Canvas->K2_DrawTexture(TexIconFlare, FVector2D(PodBox.Min.X + 6.f * UiScale, PodBox.Min.Y + 20.f * UiScale), FVector2D(IcSz, IcSz),
-				FVector2D::ZeroVector, FVector2D::UnitVector, bReady ? ReadyCol : PodCol, BLEND_Translucent);
+			const FString FlareLbl = bReady ? TEXT("热诱弹 (flare) 就绪") : TEXT("热诱弹充能中");
+			const FVector2D FlSz = MeasureVectorText(FlareLbl, 12, 0.2f, false);
+			DrawVectorText(FlareLbl, PodBox.GetCenter().X - FlSz.X * 0.5f, PodBox.GetCenter().Y - FlSz.Y * 0.5f, 12, PodCol, true, 0.2f, false);
 		}
-		const FString CmdStr(TEXT("flare"));
-		const int32 MatchLen = (bReady && !Buf.IsEmpty() && CmdStr.StartsWith(Buf, ESearchCase::IgnoreCase)) ? Buf.Len() : 0;
-		DrawWordAndMeaningBadge(CmdStr, TEXT("应急热诱弹"), MatchLen, PodBox.Min.X + 94.f * UiScale, PodBox.Min.Y + 34.f * UiScale, 15, PodCol, false, false);
+		else
+		{
+			if (TexIconFlare)
+			{
+				const float IcSz = 42.0f * UiScale;
+				Canvas->K2_DrawTexture(TexIconFlare, FVector2D(PodBox.Min.X + 6.f * UiScale, PodBox.Min.Y + 20.f * UiScale), FVector2D(IcSz, IcSz),
+					FVector2D::ZeroVector, FVector2D::UnitVector, bReady ? ReadyCol : PodCol, BLEND_Translucent);
+			}
+			const FString CmdStr(TEXT("flare"));
+			const int32 MatchLen = (bReady && !Buf.IsEmpty() && CmdStr.StartsWith(Buf, ESearchCase::IgnoreCase)) ? Buf.Len() : 0;
+			DrawWordAndMeaningBadge(CmdStr, TEXT("应急热诱弹"), MatchLen, PodBox.Min.X + 94.f * UiScale, PodBox.Min.Y + 34.f * UiScale, 15, PodCol, false, false);
 
-		const FString SubStr = bReady ? (bHovered ? TEXT("点击偏转导弹") : TEXT("防导弹已就绪")) : TEXT("仅应急防导弹");
-		DrawVectorText(SubStr, PodBox.Min.X + 54.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
+			const FString SubStr = bReady ? (bHovered ? TEXT("点击偏转导弹") : TEXT("防导弹已就绪")) : TEXT("仅应急防导弹");
+			DrawVectorText(SubStr, PodBox.Min.X + 54.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
+		}
 
 		if (bReady)
 		{
@@ -727,6 +871,158 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 				if (GM) GM->TriggerSkillById(ETypeceptorSkillId::Flare);
 			});
 		}
+	}
+}
+
+void ATypeceptorHUD::DrawVirtualKeyboard(ATypeceptorGameMode* GM, float W, float H, float KeyboardY, float KeyboardH, const FVector2D& MousePos, bool bHasMouse)
+{
+	if (!GM) return;
+
+	const float SidePad = bIsPortraitLayout ? 10.0f * UiScale : FMath::Max(20.0f * UiScale, (W - 760.0f * UiScale) * 0.5f);
+	const float KbW = W - SidePad * 2.0f;
+	const float KbX = SidePad;
+
+	DrawBoxWithBorder(KbX, KeyboardY, KbW, KeyboardH,
+		FLinearColor(0.01f, 0.03f, 0.07f, 0.90f), FLinearColor(0.18f, 0.78f, 0.96f, 0.78f), 2.0f);
+
+	const double NowSec = FPlatformTime::Seconds();
+	const float InnerPadX = 8.0f * UiScale;
+	const float InnerPadY = 8.0f * UiScale;
+	const float RowGap = 6.0f * UiScale;
+	const float KeyGap = 5.0f * UiScale;
+	const float RowH = (KeyboardH - InnerPadY * 2.0f - RowGap * 3.0f) / 4.0f;
+	const float UsableW = KbW - InnerPadX * 2.0f;
+
+	const FString& Buf = GM->GetInputBuffer();
+	const bool bExactLocked = (GM->FindExactLockedEnemy() != nullptr)
+		|| (GM->GetGamePhase() == ETypeceptorGamePhase::GameOver && Buf.Equals(TEXT("retry"), ESearchCase::IgnoreCase))
+		|| (Buf.Equals(TEXT("flare"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Flare));
+
+	auto DrawKeyButton = [&](const FBox2D& Rect, const FString& Label, const FString& KeyId, const FLinearColor& BorderCol, const FLinearColor& FillBase, int32 FontPt, bool bBoldAscii, TFunction<void()> OnPress)
+	{
+		const bool bHov = bHasMouse && Rect.IsInside(MousePos);
+		const bool bFlash = KeyId.Equals(LastPressedVirtualKey, ESearchCase::IgnoreCase) && ((NowSec - LastPressedVirtualKeyTime) < 0.14);
+		const FLinearColor FillCol = bFlash
+			? FLinearColor(0.24f, 0.62f, 0.85f, 0.98f)
+			: (bHov ? FLinearColor(0.10f, 0.22f, 0.34f, 0.96f) : FillBase);
+		const FLinearColor BrdCol = (bFlash || bHov) ? FLinearColor::White : BorderCol;
+
+		DrawBoxWithBorder(Rect.Min.X, Rect.Min.Y, Rect.GetSize().X, Rect.GetSize().Y, FillCol, BrdCol, (bFlash || bHov) ? 2.4f : 1.5f);
+		const FVector2D LblSz = MeasureVectorText(Label, FontPt, 0.f, bBoldAscii);
+		DrawVectorText(Label, Rect.GetCenter().X - LblSz.X * 0.5f, Rect.GetCenter().Y - LblSz.Y * 0.5f,
+			FontPt, bFlash ? FLinearColor::White : FLinearColor(0.94f, 0.98f, 1.0f), true, 0.f, bBoldAscii);
+
+		RegisterButton(Rect, [this, KeyId, Fn = MoveTemp(OnPress)]()
+		{
+			LastPressedVirtualKey = KeyId;
+			LastPressedVirtualKeyTime = FPlatformTime::Seconds();
+			if (Fn) Fn();
+		});
+	};
+
+	const FLinearColor AlphaFill(0.03f, 0.08f, 0.14f, 0.95f);
+	const FLinearColor AlphaBorder(0.22f, 0.78f, 0.96f, 0.85f);
+	const int32 AlphaPt = bIsPortraitLayout ? 20 : 18;
+
+	// Row 1: Q W E R T Y U I O P (10 keys)
+	{
+		static const TCHAR* Row1 = TEXT("qwertyuiop");
+		const int32 Count = 10;
+		const float KeyW = (UsableW - KeyGap * (Count - 1)) / static_cast<float>(Count);
+		const float Y = KeyboardY + InnerPadY;
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const TCHAR LowerCh = Row1[i];
+			const TCHAR UpperCh = FChar::ToUpper(LowerCh);
+			const float X = KbX + InnerPadX + i * (KeyW + KeyGap);
+			const FString Lbl = FString::Chr(UpperCh);
+			DrawKeyButton(FBox2D(FVector2D(X, Y), FVector2D(X + KeyW, Y + RowH)), Lbl, Lbl, AlphaBorder, AlphaFill, AlphaPt, true, [GM, UpperCh]()
+			{
+				if (GM) GM->OnAlphaKeyPressed(UpperCh);
+			});
+		}
+	}
+
+	// Row 2: A S D F G H J K L (9 keys, centered)
+	{
+		static const TCHAR* Row2 = TEXT("asdfghjkl");
+		const int32 Count = 9;
+		const float KeyW = (UsableW - KeyGap * 9.0f) / 10.0f;
+		const float RowTotalW = Count * KeyW + (Count - 1) * KeyGap;
+		const float StartX = KbX + InnerPadX + (UsableW - RowTotalW) * 0.5f;
+		const float Y = KeyboardY + InnerPadY + (RowH + RowGap);
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const TCHAR LowerCh = Row2[i];
+			const TCHAR UpperCh = FChar::ToUpper(LowerCh);
+			const float X = StartX + i * (KeyW + KeyGap);
+			const FString Lbl = FString::Chr(UpperCh);
+			DrawKeyButton(FBox2D(FVector2D(X, Y), FVector2D(X + KeyW, Y + RowH)), Lbl, Lbl, AlphaBorder, AlphaFill, AlphaPt, true, [GM, UpperCh]()
+			{
+				if (GM) GM->OnAlphaKeyPressed(UpperCh);
+			});
+		}
+	}
+
+	// Row 3: Z X C V B N M + Backspace
+	{
+		static const TCHAR* Row3 = TEXT("zxcvbnm");
+		const int32 AlphaCount = 7;
+		const float UnitW = (UsableW - KeyGap * 9.0f) / 10.0f;
+		const float BackW = UnitW * 1.9f + KeyGap;
+		const float RowTotalW = AlphaCount * UnitW + (AlphaCount - 1) * KeyGap + KeyGap + BackW;
+		const float StartX = KbX + InnerPadX + (UsableW - RowTotalW) * 0.5f;
+		const float Y = KeyboardY + InnerPadY + 2.0f * (RowH + RowGap);
+
+		for (int32 i = 0; i < AlphaCount; ++i)
+		{
+			const TCHAR LowerCh = Row3[i];
+			const TCHAR UpperCh = FChar::ToUpper(LowerCh);
+			const float X = StartX + i * (UnitW + KeyGap);
+			const FString Lbl = FString::Chr(UpperCh);
+			DrawKeyButton(FBox2D(FVector2D(X, Y), FVector2D(X + UnitW, Y + RowH)), Lbl, Lbl, AlphaBorder, AlphaFill, AlphaPt, true, [GM, UpperCh]()
+			{
+				if (GM) GM->OnAlphaKeyPressed(UpperCh);
+			});
+		}
+
+		const float BackX = StartX + AlphaCount * (UnitW + KeyGap);
+		DrawKeyButton(FBox2D(FVector2D(BackX, Y), FVector2D(BackX + BackW, Y + RowH)),
+			TEXT("退格"), TEXT("BACKSPACE"), FLinearColor(0.95f, 0.72f, 0.22f, 0.90f), FLinearColor(0.08f, 0.06f, 0.03f, 0.95f), 15, false, [GM]()
+			{
+				if (GM) GM->OnBackspacePressed();
+			});
+	}
+
+	// Row 4: Clear + Launch/Space + Hide Keyboard
+	{
+		const float Y = KeyboardY + InnerPadY + 3.0f * (RowH + RowGap);
+		const float SideBtnW = FMath::Clamp(UsableW * 0.20f, 88.0f * UiScale, 145.0f * UiScale);
+		const float SpaceW = UsableW - SideBtnW * 2.0f - KeyGap * 2.0f;
+
+		const float ClearX = KbX + InnerPadX;
+		DrawKeyButton(FBox2D(FVector2D(ClearX, Y), FVector2D(ClearX + SideBtnW, Y + RowH)),
+			TEXT("清空"), TEXT("CLEAR"), FLinearColor(0.86f, 0.68f, 0.24f, 0.88f), FLinearColor(0.07f, 0.06f, 0.03f, 0.94f), 15, false, [GM]()
+			{
+				if (GM) GM->OnClearBufferPressed();
+			});
+
+		const float SpaceX = ClearX + SideBtnW + KeyGap;
+		const FString SpaceLbl = bExactLocked ? TEXT("发射霹雳-15 导弹！") : TEXT("发射导弹  [ 空格 ]");
+		const FLinearColor SpaceBorder = bExactLocked ? FLinearColor(1.0f, 0.30f, 0.24f, 1.0f) : FLinearColor(0.24f, 0.96f, 0.72f, 0.95f);
+		const FLinearColor SpaceFill = bExactLocked ? FLinearColor(0.32f, 0.06f, 0.06f, 0.96f) : FLinearColor(0.03f, 0.14f, 0.12f, 0.95f);
+		DrawKeyButton(FBox2D(FVector2D(SpaceX, Y), FVector2D(SpaceX + SpaceW, Y + RowH)),
+			SpaceLbl, TEXT("SPACE"), SpaceBorder, SpaceFill, 17, false, [GM]()
+			{
+				if (GM) GM->OnSpaceLaunchPressed();
+			});
+
+		const float HideX = SpaceX + SpaceW + KeyGap;
+		DrawKeyButton(FBox2D(FVector2D(HideX, Y), FVector2D(HideX + SideBtnW, Y + RowH)),
+			TEXT("收起键盘"), TEXT("HIDE_KB"), FLinearColor(0.45f, 0.72f, 0.90f, 0.88f), FLinearColor(0.03f, 0.06f, 0.10f, 0.94f), 14, false, [this]()
+			{
+				SetVirtualKeyboardEnabled(false);
+			});
 	}
 }
 
@@ -748,6 +1044,74 @@ void ATypeceptorHUD::DrawUpgradeSelectionOverlay(ATypeceptorGameMode* GM, float 
 
 	const TArray<FTypeceptorUpgradeDef>& Offers = GM->GetOfferedUpgrades();
 	const FString& Buf = GM->GetInputBuffer();
+
+	if (bIsPortraitLayout)
+	{
+		const float CardW = FMath::Min(W - 44.0f * UiScale, 680.0f * UiScale);
+		const float CardX = W * 0.5f - CardW * 0.5f;
+		const float AvailTop = H * 0.13f + HdrSz.Y + SubHdrSz.Y + 28.0f * UiScale;
+		const float AvailBottom = H - BottomReservedHeight - 16.0f * UiScale;
+		const float GapY = 16.0f * UiScale;
+		const float CardH = FMath::Clamp((AvailBottom - AvailTop - GapY * 2.0f) / 3.0f, 138.0f * UiScale, 200.0f * UiScale);
+
+		for (int32 i = 0; i < Offers.Num() && i < 3; ++i)
+		{
+			const FTypeceptorUpgradeDef& Def = Offers[i];
+			const float CY = AvailTop + i * (CardH + GapY);
+			const FBox2D CardBox(FVector2D(CardX, CY), FVector2D(CardX + CardW, CY + CardH));
+			const bool bHovered = bHasMouse && CardBox.IsInside(MousePos);
+			const bool bExact = !Buf.IsEmpty() && Codes[i].Equals(Buf, ESearchCase::IgnoreCase);
+
+			const FLinearColor BorderCol = (bExact || bHovered) ? FLinearColor(1.0f, 0.90f, 0.30f, 1.0f) : Def.ThemeColor;
+			const FLinearColor BgCol = bHovered ? FLinearColor(0.08f, 0.17f, 0.28f, 0.97f) : FLinearColor(0.02f, 0.05f, 0.11f, 0.95f);
+			DrawBoxWithBorder(CardX, CY, CardW, CardH, BgCol, BorderCol, (bExact || bHovered) ? 3.2f : 2.2f);
+
+			const float IcSz = 68.0f * UiScale;
+			UTexture2D* IconTex = CachedIconMap.FindRef(Def.IconAssetPath);
+			if (!IconTex && !Def.IconAssetPath.IsEmpty())
+			{
+				IconTex = LoadObject<UTexture2D>(nullptr, *Def.IconAssetPath);
+				if (IconTex) CachedIconMap.Add(Def.IconAssetPath, IconTex);
+			}
+			if (IconTex)
+			{
+				Canvas->K2_DrawTexture(IconTex, FVector2D(CardX + 18.f * UiScale, CY + CardH * 0.5f - IcSz * 0.5f), FVector2D(IcSz, IcSz),
+					FVector2D::ZeroVector, FVector2D::UnitVector, Def.ThemeColor, BLEND_Translucent);
+			}
+
+			const float TextX = CardX + 102.0f * UiScale;
+			const int32 CurRank = GM->GetUpgradeRank(Def.Id);
+			const FString RankTag = (CurRank > 0)
+				? FString::Printf(TEXT("%s · 升至 %d 级 · %s"), OptionSlotNames[i], CurRank + 1, *Def.Archetype)
+				: FString::Printf(TEXT("%s · 新装备 · %s"), OptionSlotNames[i], *Def.Archetype);
+			DrawVectorText(RankTag, TextX, CY + 14.f * UiScale, 12, BorderCol, true, 0.2f, false);
+			DrawVectorText(Def.Title, TextX, CY + 36.f * UiScale, 19, FLinearColor::White, true, 0.4f, false);
+
+			const TArray<FString> DescLines = WrapChineseDescription(Def.Description, 22);
+			for (int32 LineIdx = 0; LineIdx < DescLines.Num() && LineIdx < 2; ++LineIdx)
+			{
+				DrawVectorText(DescLines[LineIdx], TextX, CY + (68.f + LineIdx * 22.f) * UiScale, 13, FLinearColor(0.88f, 0.95f, 1.0f), true, 0.2f, false);
+			}
+
+			const float BtnW = 132.0f * UiScale;
+			const float BtnH = 40.0f * UiScale;
+			const float BtnX = CardX + CardW - BtnW - 16.0f * UiScale;
+			const float BtnY = CY + CardH - BtnH - 14.0f * UiScale;
+			const FLinearColor BtnFill = (bHovered || bExact) ? FLinearColor(0.16f, 0.32f, 0.48f, 0.98f) : FLinearColor(0.04f, 0.10f, 0.18f, 0.95f);
+			DrawBoxWithBorder(BtnX, BtnY, BtnW, BtnH, BtnFill, BorderCol, (bHovered || bExact) ? 2.6f : 1.6f);
+			const FString ShortBtn = FString::Printf(TEXT("装备 (%d)"), i + 1);
+			const FVector2D ShortSz = MeasureVectorText(ShortBtn, 14, 0.2f, false);
+			DrawVectorText(ShortBtn, BtnX + BtnW * 0.5f - ShortSz.X * 0.5f, BtnY + BtnH * 0.5f - ShortSz.Y * 0.5f,
+				14, (bHovered || bExact) ? FLinearColor(1.0f, 0.95f, 0.55f) : FLinearColor::White, true, 0.2f, false);
+
+			const int32 CapturedIdx = i;
+			RegisterButton(CardBox, [GM, CapturedIdx]()
+			{
+				if (GM) GM->SelectUpgradeByIndex(CapturedIdx);
+			});
+		}
+		return;
+	}
 
 	const float CardW = 365.0f * UiScale;
 	const float CardH = 325.0f * UiScale;
@@ -831,32 +1195,36 @@ void ATypeceptorHUD::DrawDebriefingOverlay(ATypeceptorGameMode* GM, float W, flo
 {
 	DrawRect(FLinearColor(0.01f, 0.02f, 0.05f, 0.86f), 0.f, 0.f, W, H);
 
-	const float BoxW = 780.0f * UiScale;
-	const float BoxH = 465.0f * UiScale;
+	const float BoxW = bIsPortraitLayout ? FMath::Min(W - 36.0f * UiScale, 740.0f * UiScale) : (780.0f * UiScale);
+	const float BoxH = bIsPortraitLayout ? FMath::Min(H - TopReservedHeight - BottomReservedHeight - 24.0f * UiScale, 465.0f * UiScale) : (465.0f * UiScale);
 	const float BX = W * 0.5f - BoxW * 0.5f;
-	const float BY = H * 0.13f;
+	const float BY = bIsPortraitLayout ? (TopReservedHeight + 10.0f * UiScale) : (H * 0.13f);
 	DrawBoxWithBorder(BX, BY, BoxW, BoxH, FLinearColor(0.02f, 0.05f, 0.09f, 0.96f), FLinearColor(0.20f, 0.88f, 1.0f, 0.90f), 2.5f);
 
 	const FString Rank = (GM->GetAccuracyPercent() >= 92.f && GM->GetCurrentWave() >= 5) ? TEXT("S 级 - 王牌小飞行员！")
 		: (GM->GetCurrentWave() >= 3 ? TEXT("A 级 - 优秀飞行员！") : TEXT("B 级 - 见习小飞行员（继续加油！）"));
 
-	DrawVectorText(FString::Printf(TEXT("飞行训练成绩单   |   评级：%s"), *Rank), BX + 28.f, BY + 20.f, 20, FLinearColor(0.25f, 0.95f, 1.0f), true, 0.5f, false);
+	DrawVectorText(FString::Printf(TEXT("飞行训练成绩单   |   评级：%s"), *Rank), BX + 24.f * UiScale, BY + 18.f * UiScale, bIsPortraitLayout ? 17 : 20, FLinearColor(0.25f, 0.95f, 1.0f), true, 0.4f, false);
 	DrawVectorText(FString::Printf(TEXT("闯过关卡：%d 关     击落敌机：%d 架     总得分：%d"), GM->GetCurrentWave(), GM->GetTotalKills(), GM->GetScore()),
-		BX + 28.f, BY + 62.f * UiScale, 16, FLinearColor::White, true, 0.f, false);
-	DrawVectorText(FString::Printf(TEXT("打字速度：%.1f 词/分     最高速度：%.1f 词/分     准确率：%.1f%%     最高连击：x%d"),
+		BX + 24.f * UiScale, BY + 56.f * UiScale, bIsPortraitLayout ? 14 : 16, FLinearColor::White, true, 0.f, false);
+	DrawVectorText(FString::Printf(TEXT("打字速度：%.1f 词/分   最高：%.1f   准确率：%.1f%%   最高连击：x%d"),
 		GM->GetLiveWPM(), GM->GetPeakWPM(), GM->GetAccuracyPercent(), GM->GetMaxComboCount()),
-		BX + 28.f, BY + 92.f * UiScale, 15, FLinearColor(0.30f, 1.0f, 0.72f), true, 0.f, false);
+		BX + 24.f * UiScale, BY + 84.f * UiScale, bIsPortraitLayout ? 13 : 15, FLinearColor(0.30f, 1.0f, 0.72f), true, 0.f, false);
 
-	DrawVectorText(TEXT("26 字母键位熟练度图（绿色 = 按键超准  |  红色 = 容易按错，多加练习）："),
-		BX + 28.f, BY + 138.f * UiScale, 14, FLinearColor(0.75f, 0.88f, 1.0f), true, 0.f, false);
+	DrawVectorText(TEXT("26 字母键位熟练度图（绿色 = 按键超准  |  红色 = 容易按错）："),
+		BX + 24.f * UiScale, BY + 124.f * UiScale, bIsPortraitLayout ? 13 : 14, FLinearColor(0.75f, 0.88f, 1.0f), true, 0.f, false);
 
 	static const TCHAR* Rows[3] = { TEXT("qwertyuiop"), TEXT("asdfghjkl"), TEXT("zxcvbnm") };
 	const TMap<TCHAR, FTypeceptorKeyStat>& Stats = GM->GetKeyStats();
+	const float KeyStep = FMath::Min(62.0f * UiScale, (BoxW - 64.0f * UiScale) / 10.0f);
+	const float KeyBoxW = KeyStep - 8.0f * UiScale;
+	const float KeyBoxH = FMath::Min(48.0f * UiScale, KeyBoxW * 0.92f);
 	for (int32 r = 0; r < 3; ++r)
 	{
 		const FString RowStr(Rows[r]);
-		const float RowStart = BX + (72.f + r * 28.f) * UiScale;
-		const float RowY = BY + (174.f + r * 56.f) * UiScale;
+		const float RowTotalW = RowStr.Len() * KeyStep - 8.0f * UiScale;
+		const float RowStart = BX + (BoxW - RowTotalW) * 0.5f;
+		const float RowY = BY + 158.f * UiScale + r * (KeyBoxH + 8.0f * UiScale);
 		for (int32 c = 0; c < RowStr.Len(); ++c)
 		{
 			const TCHAR LowerKey = RowStr[c];
@@ -869,11 +1237,11 @@ void ATypeceptorHUD::DrawDebriefingOverlay(ATypeceptorGameMode* GM, float W, flo
 				const float ErrRatio = FMath::Clamp(static_cast<float>(Stat.TotalErrors) / static_cast<float>(Total), 0.0f, 1.0f);
 				KeyCol = FMath::Lerp(FLinearColor(0.18f, 0.96f, 0.58f, 1.0f), FLinearColor(1.0f, 0.22f, 0.22f, 1.0f), FMath::Sqrt(ErrRatio));
 			}
-			const float KX = RowStart + c * 62.f * UiScale;
-			DrawBoxWithBorder(KX, RowY, 52.f * UiScale, 48.f * UiScale, FLinearColor(0.05f, 0.09f, 0.15f, 0.96f), KeyCol, 2.0f);
+			const float KX = RowStart + c * KeyStep;
+			DrawBoxWithBorder(KX, RowY, KeyBoxW, KeyBoxH, FLinearColor(0.05f, 0.09f, 0.15f, 0.96f), KeyCol, 2.0f);
 			const FString ChStr = FString::Chr(LowerKey);
-			const FVector2D ChSz = MeasureVectorText(ChStr, 20, 0.f, true);
-			DrawVectorText(ChStr, KX + 26.f * UiScale - ChSz.X * 0.5f, RowY + 24.f * UiScale - ChSz.Y * 0.5f, 20, KeyCol, true, 0.f, true);
+			const FVector2D ChSz = MeasureVectorText(ChStr, bIsPortraitLayout ? 17 : 20, 0.f, true);
+			DrawVectorText(ChStr, KX + KeyBoxW * 0.5f - ChSz.X * 0.5f, RowY + KeyBoxH * 0.5f - ChSz.Y * 0.5f, bIsPortraitLayout ? 17 : 20, KeyCol, true, 0.f, true);
 		}
 	}
 

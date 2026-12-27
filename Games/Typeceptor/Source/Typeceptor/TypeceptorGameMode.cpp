@@ -8,6 +8,8 @@
 #include "TypeceptorMissile.h"
 #include "TypeceptorWordLibrary.h"
 #include "TypeceptorSpeech.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -866,11 +868,21 @@ void ATypeceptorGameMode::SpawnNextReinforcementAircraft(int32 SlotHint)
 	static const float LaneZ[5] = { 340.0f, 420.0f, 640.0f, 760.0f, 720.0f };
 	static const float LaneX[5] = { 4450.0f, 4700.0f, 5150.0f, 4850.0f, 5300.0f };
 
+	bool bPortraitViewport = false;
+	if (GEngine && GEngine->GameViewport)
+	{
+		FVector2D ViewportSize(1920.0f, 1080.0f);
+		GEngine->GameViewport->GetViewportSize(ViewportSize);
+		bPortraitViewport = (ViewportSize.Y > ViewportSize.X && ViewportSize.X > 1.0f);
+	}
+
+	const float LateralScale = bPortraitViewport ? 0.56f : 1.0f;
+	const float VerticalBoost = bPortraitViewport ? 180.0f : 0.0f;
 	const int32 Lane = FMath::Abs(ReinforceLaneCounter++) % 5;
 	FVector Offset(
 		LaneX[Lane] + FMath::FRandRange(-180.f, 220.f),
-		LaneY[Lane] + FMath::FRandRange(-160.f, 160.f),
-		LaneZ[Lane] + FMath::FRandRange(-60.f, 80.f));
+		(LaneY[Lane] + FMath::FRandRange(-160.f, 160.f)) * LateralScale,
+		LaneZ[Lane] + VerticalBoost + FMath::FRandRange(-60.f, 80.f));
 
 	int32 NumActiveHeavy = 0;
 	int32 NumActiveJammer = 0;

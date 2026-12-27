@@ -7,9 +7,14 @@
 
 ATypeceptorPlayerController::ATypeceptorPlayerController()
 {
-	// Keep mouse cursor visible & free at all times so UE Editor toolbar buttons AND in-game HUD buttons can be clicked freely!
+	// Keep mouse cursor visible & free on desktop, while enabling touch events for iPad / mobile!
+#if PLATFORM_IOS || PLATFORM_ANDROID
+	bShowMouseCursor = false;
+#else
 	bShowMouseCursor = true;
+#endif
 	bEnableClickEvents = true;
+	bEnableTouchEvents = true;
 	bEnableMouseOverEvents = true;
 	DefaultMouseCursor = EMouseCursor::Default;
 }
@@ -85,6 +90,9 @@ void ATypeceptorPlayerController::SetupInputComponent()
 	ClickBinding.bConsumeInput = false;
 	ClickBinding.KeyDelegate.GetDelegateForManualSet().BindUObject(this, &ATypeceptorPlayerController::HandleLeftMouseClick);
 	InputComponent->KeyBindings.Add(MoveTemp(ClickBinding));
+
+	// Touch input routes directly to HUD interactive buttons & in-game virtual keyboard on iPad/mobile!
+	InputComponent->BindTouch(IE_Pressed, this, &ATypeceptorPlayerController::HandleTouchPressed);
 }
 
 void ATypeceptorPlayerController::HandleLetterKey(FKey PressedKey)
@@ -137,6 +145,12 @@ void ATypeceptorPlayerController::HandleClearKey()
 
 void ATypeceptorPlayerController::HandleLeftMouseClick()
 {
+	// Avoid double-triggering if a touch press just synthesized a mouse event on mobile.
+	if ((FPlatformTime::Seconds() - LastTouchPressTime) < 0.08)
+	{
+		return;
+	}
+
 	float MouseX = 0.0f;
 	float MouseY = 0.0f;
 	if (GetMousePosition(MouseX, MouseY))
@@ -150,5 +164,15 @@ void ATypeceptorPlayerController::HandleLeftMouseClick()
 	if (FSlateApplication::IsInitialized())
 	{
 		FSlateApplication::Get().SetAllUserFocusToGameViewport();
+	}
+}
+
+void ATypeceptorPlayerController::HandleTouchPressed(ETouchIndex::Type FingerIndex, FVector Location)
+{
+	LastTouchPressTime = FPlatformTime::Seconds();
+
+	if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
+	{
+		TypeHUD->HandleMouseClick(FVector2D(Location.X, Location.Y));
 	}
 }

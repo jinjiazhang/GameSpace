@@ -5,6 +5,8 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
@@ -432,7 +434,16 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	const FRotator CurCamRot = ChaseCamera->GetRelativeRotation();
 	ChaseCamera->SetRelativeRotation(FRotator(0.0f, 0.0f, FMath::FInterpTo(CurCamRot.Roll, TargetCamRoll, ClampedDt, 6.0f)));
 
-	const float TargetFOV = 69.0f + SmoothedIntensity * 9.5f + HighGThrust * 2.5f + RecoilKick * 3.5f;
+	bool bPortraitViewport = false;
+	if (GEngine && GEngine->GameViewport)
+	{
+		FVector2D ViewportSize(1920.0f, 1080.0f);
+		GEngine->GameViewport->GetViewportSize(ViewportSize);
+		bPortraitViewport = (ViewportSize.Y > ViewportSize.X && ViewportSize.X > 1.0f);
+	}
+
+	const float PortraitFovBoost = bPortraitViewport ? 12.0f : 0.0f;
+	const float TargetFOV = 69.0f + PortraitFovBoost + SmoothedIntensity * 9.5f + HighGThrust * 2.5f + RecoilKick * 3.5f;
 	ChaseCamera->SetFieldOfView(FMath::FInterpTo(ChaseCamera->FieldOfView, TargetFOV, ClampedDt, 6.5f));
 
 	// Keep sci-fi energy shield sphere hidden on realistic J-20 airframe!
