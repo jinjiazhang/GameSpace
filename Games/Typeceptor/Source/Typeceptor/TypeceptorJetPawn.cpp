@@ -121,10 +121,21 @@ ATypeceptorJetPawn::ATypeceptorJetPawn()
 	ChaseSpringArm->bDoCollisionTest = false;
 	ChaseSpringArm->bEnableCameraLag = true;
 	ChaseSpringArm->CameraLagSpeed = 10.5f;
+	// Cap the distance lost to camera lag as frame time and airspeed vary.
+	ChaseSpringArm->CameraLagMaxDistance = 1050.0f;
 
 	ChaseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ChaseCamera"));
 	ChaseCamera->SetupAttachment(ChaseSpringArm, USpringArmComponent::SocketName);
 	ChaseCamera->FieldOfView = 70.0f;
+	FPostProcessSettings& Grade = ChaseCamera->PostProcessSettings;
+	Grade.bOverride_MotionBlurAmount = true;
+	Grade.MotionBlurAmount = 0.14f;
+	Grade.bOverride_BloomIntensity = true;
+	Grade.BloomIntensity = 0.47f;
+	Grade.bOverride_VignetteIntensity = true;
+	Grade.VignetteIntensity = 0.32f;
+	Grade.bOverride_ColorContrast = true;
+	Grade.ColorContrast = FVector4(1.04f, 1.045f, 1.05f, 1.0f);
 
 	CruiseSpeed = 19500.0f;
 }
@@ -428,7 +439,7 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	const FVector CamBlastJitter = (State.BlastCameraShake > 0.02f || DamageShake > 0.02f)
 		? FVector(0.0f, FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f)) * (State.BlastCameraShake * 26.0f + DamageShake * 24.0f)
 		: FVector::ZeroVector;
-	ChaseSpringArm->SocketOffset = FVector(0.0f, State.CurrentOffsetY * 0.34f, 420.0f + State.CurrentOffsetZ * 0.22f) + CamBlastJitter;
+	ChaseSpringArm->SocketOffset = FVector(0.0f, State.CurrentOffsetY * 0.34f, 510.0f + State.CurrentOffsetZ * 0.22f) + CamBlastJitter;
 
 	const float TargetCamRoll = FMath::Clamp(RollDeg * 0.13f, -7.5f, 7.5f);
 	const FRotator CurCamRot = ChaseCamera->GetRelativeRotation();

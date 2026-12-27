@@ -16,13 +16,13 @@
 
 namespace
 {
-	constexpr int32 kNumTerrainTiles = 8;
-	constexpr int32 kNumCloudClusters = 20;
-	constexpr int32 kNumMountainMassifs = 18;
+	constexpr int32 kNumTerrainTiles = 5;
+	constexpr int32 kNumCloudClusters = 12;
+	constexpr int32 kNumMountainMassifs = 24;
 	constexpr float kTerrainTileScaleX = 1.02f;
 	constexpr float kTerrainTileScaleY = 1.12f;
 	constexpr float kTerrainTileScaleZ = 0.64f;
-	constexpr float kSeaFloorOffsetZ   = -8800.0f;
+	constexpr float kSeaFloorOffsetZ   = -13400.0f;
 
 	FLinearColor GCurPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
 	FLinearColor GTgtPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
@@ -117,7 +117,8 @@ void ATypeceptorSkyScenery::BeginPlay()
 			TerrainTileLengthCm = FMath::Max(4000.0f, Bnds.BoxExtent.X * 2.0f);
 		}
 	}
-	TerrainTileLengthCm *= (kTerrainTileScaleX * 0.985f);
+	// The terrain heightfield and shelf depth repeat exactly at the X boundary.
+	TerrainTileLengthCm *= kTerrainTileScaleX;
 
 	APawn* Jet = UGameplayStatics::GetPlayerPawn(this, 0);
 	const FVector BaseJetPos = Jet ? Jet->GetActorLocation() : FVector(0.0f, 0.0f, 180000.0f);
@@ -139,7 +140,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 		return Comp;
 	};
 
-	// 1. 8 Seamless 360m x 1400m Eroded Fjord/Mountain & Animated Dual-Wave Ocean Tiles below the jet!
+	// Periodic 1.32 km coastal sections share their border vertices.
 	if (Assets.EnvTerrainTileMesh)
 	{
 		const FRotator TileRot = bRotateTerrain90 ? FRotator(0.0f, 90.0f, 0.0f) : FRotator::ZeroRotator;
@@ -164,18 +165,18 @@ void ATypeceptorSkyScenery::BeginPlay()
 	{
 		if (UVolumetricCloudComponent* VCC = CachedVolCloud->FindComponentByClass<UVolumetricCloudComponent>())
 		{
-			VCC->SetLayerBottomAltitude(2.15f);
-			VCC->SetLayerHeight(2.60f);
+			VCC->SetLayerBottomAltitude(2.36f);
+			VCC->SetLayerHeight(3.12f);
 		}
 	}
 	if (CachedFog.IsValid() && CachedFog->GetComponent())
 	{
 		CachedFog->SetActorLocation(FVector(0.0f, 0.0f, BaseJetPos.Z + kSeaFloorOffsetZ + 400.0f));
-		CachedFog->GetComponent()->SetFogHeightFalloff(0.085f);
-		CachedFog->GetComponent()->SetStartDistance(26000.0f);
+		CachedFog->GetComponent()->SetFogHeightFalloff(0.035f);
+		CachedFog->GetComponent()->SetStartDistance(7800.0f);
 	}
 
-	// 2. 22 Soft Translucent Realistic 3D Cloud Banks drifting across the airspace!
+	// Keep low mist below approaching targets.
 	if (Assets.EnvCloudClusterMesh)
 	{
 		for (int32 i = 0; i < kNumCloudClusters; ++i)
@@ -187,7 +188,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 		}
 	}
 
-	// 3. 18 Grounded Eroded Alpine / Coastal / Desert Mountain Massif Peaks along both flanks!
+	// Stagger the mountain silhouettes beyond the immediate shoreline.
 	NextLandmarkSpawnX = BaseJetPos.X + 2000.0f;
 	if (Assets.EnvIslandRockMesh)
 	{
@@ -199,7 +200,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 			AllLandmarkComponents.Add(Slot.PrimaryMesh);
 
 			RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, BaseJetPos.Z);
-			NextLandmarkSpawnX += 4200.0f;
+			NextLandmarkSpawnX += 7100.0f;
 			Landmarks.Add(Slot);
 		}
 	}
@@ -211,15 +212,15 @@ void ATypeceptorSkyScenery::RecycleCloudComp(UStaticMeshComponent* CloudComp, fl
 {
 	if (!CloudComp) return;
 
-	const bool bHighFlank = (Index % 3 == 0);
+	const bool bHighFlank = (Index % 3 != 0);
 	const float SideSign = (Index % 2 == 0) ? 1.0f : -1.0f;
 	const float WorldY = bHighFlank
-		? SideSign * FMath::FRandRange(5800.0f, 18500.0f)
-		: FMath::FRandRange(-22000.0f, 22000.0f);
-	const float WorldZ = BaseAltitudeZ + (bHighFlank ? FMath::FRandRange(-1200.0f, 2200.0f) : FMath::FRandRange(-5200.0f, -2600.0f));
-	const float ScaleX = FMath::FRandRange(1.4f, 3.1f);
-	const float ScaleY = FMath::FRandRange(1.5f, 3.2f);
-	const float ScaleZ = FMath::FRandRange(0.55f, 1.15f);
+		? SideSign * FMath::FRandRange(18800.0f, 43800.0f)
+		: SideSign * FMath::FRandRange(9200.0f, 27000.0f);
+	const float WorldZ = BaseAltitudeZ + (bHighFlank ? FMath::FRandRange(-1200.0f, 2200.0f) : FMath::FRandRange(-7800.0f, -4850.0f));
+	const float ScaleX = FMath::FRandRange(2.1f, 4.7f);
+	const float ScaleY = FMath::FRandRange(2.7f, 4.3f);
+	const float ScaleZ = FMath::FRandRange(1.6f, 2.66f);
 
 	CloudComp->SetWorldLocationAndRotation(
 		FVector(SpawnWorldX, WorldY, WorldZ),
@@ -233,9 +234,9 @@ void ATypeceptorSkyScenery::RecycleLandmarkSlot(FLandmarkSlot& Slot, float Spawn
 
 	// Realistic distant high-relief eroded mountain massifs along outer horizons!
 	const float SideSign = (FMath::FRand() >= 0.5f) ? 1.0f : -1.0f;
-	const float FlankY = SideSign * FMath::FRandRange(18500.0f, 42000.0f);
-	const float ScaleXY = FMath::FRandRange(1.45f, 2.65f);
-	const float ScaleZ = FMath::FRandRange(0.85f, 1.55f);
+	const float FlankY = SideSign * FMath::FRandRange(39500.0f, 90000.0f);
+	const float ScaleXY = FMath::FRandRange(1.37f, 2.08f);
+	const float ScaleZ = FMath::FRandRange(0.77f, 1.56f);
 	Slot.BaseZOffset = kSeaFloorOffsetZ + 120.0f;
 
 	Slot.PrimaryMesh->SetWorldLocationAndRotation(
@@ -252,18 +253,18 @@ void ATypeceptorSkyScenery::TransitionToWaveBiome(int32 WaveNumber, bool bInstan
 	switch (CurrentBiomeIndex)
 	{
 	case 0: // 1. 东海碧波 (Photorealistic Lush Coastal Pine Forest + Granite Cliffs + Deep Rippling Pacific Sea)
-		TgtTerrainCol    = FLinearColor(0.010f, 0.068f, 0.145f, 1.0f);
+		TgtTerrainCol    = FLinearColor(0.005f, 0.042f, 0.072f, 1.0f);
 		TgtTerrainEmis   = FLinearColor(0.0f, 0.004f, 0.010f, 1.0f);
-		TgtTerrainRough  = 0.09f;
-		TgtRockCol       = FLinearColor(0.88f, 0.92f, 0.90f, 1.0f);
+		TgtTerrainRough  = 0.21f;
+		TgtRockCol       = FLinearColor(0.70f, 0.86f, 0.79f, 1.0f);
 		GTgtPeakCol      = FLinearColor(0.82f, 0.85f, 0.84f, 1.0f);
 		GTgtBiomeWeights = FLinearColor(1.0f, 0.0f, 0.0f, 0.92f);
 		TgtRockMetal     = 0.02f;
-		TgtCloudCol      = FLinearColor(0.94f, 0.96f, 1.00f, 1.0f);
-		TgtSunCol        = FLinearColor(1.00f, 0.97f, 0.91f, 1.0f);
-		TgtSunRot        = FRotator(-36.0f, -34.0f, 0.0f);
+		TgtCloudCol      = FLinearColor(0.77f, 0.84f, 0.94f, 1.0f);
+		TgtSunCol        = FLinearColor(1.00f, 0.79f, 0.59f, 1.0f);
+		TgtSunRot        = FRotator(-20.0f, -114.0f, 0.0f);
 		TgtSunIntensity  = 11.2f;
-		TgtFogCol        = FLinearColor(0.20f, 0.42f, 0.72f, 1.0f);
+		TgtFogCol        = FLinearColor(0.21f, 0.38f, 0.58f, 1.0f);
 		TgtFogDensity    = 0.0022f;
 		break;
 
@@ -432,7 +433,7 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	if (CachedFog.IsValid() && CachedFog->GetComponent())
 	{
 		CachedFog->GetComponent()->SetFogInscatteringColor(CurFogCol);
-		CachedFog->GetComponent()->SetFogDensity(CurFogDensity);
+		CachedFog->GetComponent()->SetFogDensity(0.0052f + CurFogDensity * 1.22f);
 	}
 
 	// Recycle Seamless Scrolling Terrain/Ocean Corridor Tiles
@@ -463,9 +464,9 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	for (FLandmarkSlot& Slot : Landmarks)
 	{
 		if (!Slot.PrimaryMesh) continue;
-		if (Slot.PrimaryMesh->GetComponentLocation().X < JetPos.X - 6500.0f)
+		if (Slot.PrimaryMesh->GetComponentLocation().X < JetPos.X - 34000.0f)
 		{
-			NextLandmarkSpawnX = FMath::Max(NextLandmarkSpawnX, JetPos.X + 64000.0f) + FMath::FRandRange(3400.0f, 5200.0f);
+			NextLandmarkSpawnX = FMath::Max(NextLandmarkSpawnX, JetPos.X + 127000.0f) + FMath::FRandRange(5250.0f, 7450.0f);
 			RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, JetPos.Z);
 		}
 	}

@@ -200,9 +200,9 @@ void ATypeceptorHUD::DrawVectorText(const FString& Text, float X, float Y, int32
 	const FSlateFontInfo FontInfo = MakeFont(PointSize, bBoldAscii);
 	FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Col);
 	Item.HorizSpacingAdjust = LetterSpacing * UiScale;
-	Item.bOutlined = bOutline;
-	Item.OutlineColor = FLinearColor(0.0f, 0.0f, 0.0f, Col.A);
-	Item.EnableShadow(FLinearColor(0.0f, 0.0f, 0.0f, Col.A * 0.9f), FVector2D(2.0f, 2.0f));
+	Item.bOutlined = bOutline && PointSize >= 22;
+	Item.OutlineColor = FLinearColor(0.0f, 0.0f, 0.0f, Col.A * 0.55f);
+	Item.EnableShadow(FLinearColor(0.0f, 0.0f, 0.0f, Col.A * 0.68f), FVector2D(0.0f, 1.4f));
 	Canvas->DrawItem(Item);
 }
 
@@ -257,7 +257,9 @@ void ATypeceptorHUD::DrawHUD()
 	const float DeckH = bIsPortraitLayout ? 82.0f * UiScale : 96.0f * UiScale;
 	const float PortraitUtilityRowH = bIsPortraitLayout ? 46.0f * UiScale : 0.0f;
 
-	TopReservedHeight = bIsPortraitLayout ? (SafeTopInset + 144.0f * UiScale) : 104.0f * UiScale;
+	const float InstrumentY = bIsPortraitLayout ? SafeTopInset + 155.f * UiScale : H * 0.475f;
+	const bool bFlightInstruments = bIsPortraitLayout && GM->GetGamePhase() == ETypeceptorGamePhase::Combat;
+	TopReservedHeight = bIsPortraitLayout ? (SafeTopInset + (bFlightInstruments ? 188.f : 144.f) * UiScale) : 104.0f * UiScale;
 	BottomReservedHeight = BottomSafePad + DeckH + PortraitUtilityRowH + (bShowVirtualKeyboard ? (KeyboardH + 12.0f * UiScale) : 16.0f * UiScale);
 
 	FVector2D MousePos(-9999.f, -9999.f);
@@ -303,7 +305,7 @@ void ATypeceptorHUD::DrawHUD()
 		// Peripheral radial Mach speed ticks along outer screen edges during high-G / high-combo / focus overdrive!
 		const float SpeedIntensity = FMath::Clamp(GM->GetComboCount() / 10.0f + (GM->GetFocusRemaining() > 0.f ? 0.6f : 0.22f) + FMath::Abs(RollDeg) / 70.0f, 0.18f, 1.0f);
 		const float TimeSec = GetWorld()->GetTimeSeconds();
-		for (int32 i = 0; i < 16; ++i)
+		for (int32 i = 0; i < 16 && SpeedIntensity > 0.65f; ++i)
 		{
 			const float Angle = (i / 16.0f) * PI * 2.0f + FMath::Sin(TimeSec * 0.5f + i) * 0.04f;
 			const FVector2D Dir(FMath::Cos(Angle), FMath::Sin(Angle) * 0.68f);
@@ -318,19 +320,19 @@ void ATypeceptorHUD::DrawHUD()
 		// Cockpit Mach & G-Load mini telemetry pods on far left/right HUD wing
 		const float MachVal = 1.85f + SpeedIntensity * 0.95f;
 		const float GLoad = 1.0f + FMath::Abs(RollDeg) * 0.14f;
-		const FString MachStr = FString::Printf(TEXT("马赫 %.2f M"), MachVal);
-		const FString GStr = FString::Printf(TEXT("过载 %.1f G"), GLoad);
+		const FString MachStr = bIsPortraitLayout ? FString::Printf(TEXT("%.2f M"), MachVal) : FString::Printf(TEXT("马赫 %.2f M"), MachVal);
+		const FString GStr = bIsPortraitLayout ? FString::Printf(TEXT("%.1f G"), GLoad) : FString::Printf(TEXT("过载 %.1f G"), GLoad);
 		const FVector2D MachSz = MeasureVectorText(MachStr, 12, 0.f, false);
 		const FVector2D GSz = MeasureVectorText(GStr, 12, 0.f, false);
 
-		DrawBoxWithBorder(18.f * UiScale, H * 0.475f - 6.f * UiScale, MachSz.X + 22.f * UiScale, MachSz.Y + 12.f * UiScale,
+		DrawBoxWithBorder(18.f * UiScale, InstrumentY - 6.f * UiScale, MachSz.X + 22.f * UiScale, MachSz.Y + 12.f * UiScale,
 			FLinearColor(0.01f, 0.04f, 0.09f, 0.80f), FLinearColor(0.18f, 0.88f, 1.0f, 0.72f), 1.5f);
-		DrawVectorText(MachStr, 29.f * UiScale, H * 0.475f, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
+		DrawVectorText(MachStr, 29.f * UiScale, InstrumentY, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
 
 		const float GBoxW = GSz.X + 22.f * UiScale;
-		DrawBoxWithBorder(W - GBoxW - 18.f * UiScale, H * 0.475f - 6.f * UiScale, GBoxW, GSz.Y + 12.f * UiScale,
+		DrawBoxWithBorder(W - GBoxW - 18.f * UiScale, InstrumentY - 6.f * UiScale, GBoxW, GSz.Y + 12.f * UiScale,
 			FLinearColor(0.01f, 0.04f, 0.09f, 0.80f), FLinearColor(0.18f, 0.88f, 1.0f, 0.72f), 1.5f);
-		DrawVectorText(GStr, W - GBoxW - 7.f * UiScale, H * 0.475f, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
+		DrawVectorText(GStr, W - GBoxW - 7.f * UiScale, InstrumentY, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
 	}
 
 	DrawTopTelemetryBar(GM, W, H);
@@ -412,7 +414,7 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 			: FString::Printf(TEXT("第 %d 关【%s】  敌机 %d/%d  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
 		const FVector2D WaveSz = MeasureVectorText(WaveStr, 14, 0.3f, false);
 		DrawBoxWithBorder(Pad, TopY, FullW, WaveBoxH,
-			FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
+			FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 2.0f);
 		DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, TopY + 8.0f * UiScale, 14, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.3f, false);
 		DrawRect(FLinearColor(0.08f, 0.14f, 0.22f, 0.9f), Pad + 14.f * UiScale, TopY + WaveBoxH - 13.f * UiScale, FullW - 28.f * UiScale, 6.f * UiScale);
 		DrawRect(FLinearColor(0.22f, 0.96f, 0.72f, 1.0f), Pad + 14.f * UiScale, TopY + WaveBoxH - 13.f * UiScale, (FullW - 28.f * UiScale) * WavePct, 6.f * UiScale);
@@ -422,7 +424,7 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 		const float HalfW = (FullW - Gap) * 0.5f;
 		const float SubH = 74.0f * UiScale;
 
-		DrawBoxWithBorder(Pad, Row2Y, HalfW, SubH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 1.8f);
+		DrawBoxWithBorder(Pad, Row2Y, HalfW, SubH, FLinearColor(0.009f, 0.027f, 0.052f, 0.81f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 1.8f);
 		DrawVectorText(FString::Printf(TEXT("装甲 %.0f/%.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 10.f * UiScale, Row2Y + 6.f * UiScale, 12, HullCol, true, 0.f, false);
 		DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 10.f * UiScale, Row2Y + 25.f * UiScale, HalfW - 20.f * UiScale, 9.f * UiScale);
 		DrawRect(HullCol, Pad + 10.f * UiScale, Row2Y + 25.f * UiScale, (HalfW - 20.f * UiScale) * HullPct, 9.f * UiScale);
@@ -431,7 +433,7 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 		DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 10.f * UiScale, Row2Y + 56.f * UiScale, (HalfW - 20.f * UiScale) * EnPct, 8.f * UiScale);
 
 		const float RX = Pad + HalfW + Gap;
-		DrawBoxWithBorder(RX, Row2Y, HalfW, SubH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 1.8f);
+		DrawBoxWithBorder(RX, Row2Y, HalfW, SubH, FLinearColor(0.009f, 0.027f, 0.052f, 0.81f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 1.8f);
 		DrawVectorText(FString::Printf(TEXT("速度 %.0f  准确 %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 10.f * UiScale, Row2Y + 12.f * UiScale, 12, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
 		DrawVectorText(FString::Printf(TEXT("连击 x%d  |  击落 %d"), GM->GetComboCount(), GM->GetTotalKills()), RX + 10.f * UiScale, Row2Y + 42.f * UiScale, 13, ComboCol, true, 0.f, false);
 		return;
@@ -441,33 +443,33 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 	const float PanelW = 325.0f * UiScale;
 	const float PanelH = 78.0f * UiScale;
 
-	DrawBoxWithBorder(Pad, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
+	DrawBoxWithBorder(Pad, 16.f, PanelW, PanelH, FLinearColor(0.009f, 0.027f, 0.052f, 0.81f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 2.0f);
 
-	DrawVectorText(FString::Printf(TEXT("歼-20 机体装甲  %.0f / %.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 14.f, 20.f, 13, HullCol, true, 0.f, false);
-	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 41.f * UiScale, PanelW - 28.f, 11.f * UiScale);
-	DrawRect(HullCol, Pad + 14.f, 41.f * UiScale, (PanelW - 28.f) * HullPct, 11.f * UiScale);
+	DrawVectorText(FString::Printf(TEXT("歼-20    /    装甲   %.0f / %.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 14.f, 20.f, 13, HullCol, true, 0.f, false);
+	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 43.f * UiScale, PanelW - 28.f, 6.f * UiScale);
+	DrawRect(HullCol, Pad + 14.f, 43.f * UiScale, (PanelW - 28.f) * HullPct, 6.f * UiScale);
 
 	DrawVectorText(FString::Printf(TEXT("应急热诱弹充能  %.0f%%"), FMath::Min(100.f, EnPct * 100.f)), Pad + 14.f, 55.f * UiScale, 12, FLinearColor(0.95f, 0.80f, 0.30f), true, 0.f, false);
-	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 74.f * UiScale, PanelW - 28.f, 9.f * UiScale);
-	DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 14.f, 74.f * UiScale, (PanelW - 28.f) * EnPct, 9.f * UiScale);
+	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 76.f * UiScale, PanelW - 28.f, 5.f * UiScale);
+	DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 14.f, 76.f * UiScale, (PanelW - 28.f) * EnPct, 5.f * UiScale);
 
 	const FString WaveStr = (GM->GetCurrentWave() % 5 == 0 && GM->GetCurrentWave() > 0)
-		? FString::Printf(TEXT("第 %d 关 【%s · 拦截 B-2 幽灵】  |  进度 %d / %d  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
-		: FString::Printf(TEXT("第 %d 关 【%s】  |  拦截敌机 %d / %d 架  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
+		? FString::Printf(TEXT("%02d   /   %s · B-2    ·    进度 %d / %d    ·    得分 %06d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
+		: FString::Printf(TEXT("%02d   /   %s    ·    拦截 %d / %d    ·    得分 %06d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
 	const FVector2D WaveSz = MeasureVectorText(WaveStr, 15, 0.4f, false);
 	const float MidBoxW = WaveSz.X + 48.f;
 	const float MidBoxX = W * 0.5f - MidBoxW * 0.5f;
 	DrawBoxWithBorder(MidBoxX, 16.f, MidBoxW, WaveSz.Y + 28.f,
-		FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
+		FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 2.0f);
 	DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, 22.f, 15, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.4f, false);
 
 	DrawRect(FLinearColor(0.08f, 0.14f, 0.22f, 0.9f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, MidBoxW - 32.f, 6.f * UiScale);
 	DrawRect(FLinearColor(0.22f, 0.96f, 0.72f, 1.0f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, (MidBoxW - 32.f) * WavePct, 6.f * UiScale);
 
 	const float RX = W - PanelW - Pad;
-	DrawBoxWithBorder(RX, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
-	DrawVectorText(FString::Printf(TEXT("打字速度: %.0f 词/分   准确率: %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 14.f, 23.f, 13, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
-	DrawVectorText(FString::Printf(TEXT("连击: x%d   |   已击落: %d 架"), GM->GetComboCount(), GM->GetTotalKills()), RX + 14.f, 52.f * UiScale, 14, ComboCol, true, 0.f, false);
+	DrawBoxWithBorder(RX, 16.f, PanelW, PanelH, FLinearColor(0.009f, 0.027f, 0.052f, 0.81f), FLinearColor(0.56f, 0.78f, 0.84f, 0.82f), 2.0f);
+	DrawVectorText(FString::Printf(TEXT("速度   %.0f 词/分     准确率   %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 14.f, 23.f, 13, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
+	DrawVectorText(FString::Printf(TEXT("连击   ×%d       击落   %d 架"), GM->GetComboCount(), GM->GetTotalKills()), RX + 14.f, 52.f * UiScale, 14, ComboCol, true, 0.f, false);
 }
 
 void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse)
@@ -1298,11 +1300,19 @@ void ATypeceptorHUD::DrawDebriefingOverlay(ATypeceptorGameMode* GM, float W, flo
 
 void ATypeceptorHUD::DrawBoxWithBorder(float X, float Y, float Width, float Height, const FLinearColor& FillCol, const FLinearColor& BorderCol, float BorderThickness)
 {
-	DrawRect(FillCol, X, Y, Width, Height);
-	DrawRect(BorderCol, X, Y, Width, BorderThickness);
-	DrawRect(BorderCol, X, Y + Height - BorderThickness, Width, BorderThickness);
-	DrawRect(BorderCol, X, Y, BorderThickness, Height);
-	DrawRect(BorderCol, X + Width - BorderThickness, Y, BorderThickness, Height);
+	// Recessed display glass with short index marks. Keep a full edge on small keys.
+	const float Edge = FMath::Clamp(BorderThickness * 0.7f, 1.f, 2.f);
+	const float Index = FMath::Min(Width * 0.18f, 24.f * UiScale);
+	const FLinearColor Glass(FillCol.R * 0.62f, FillCol.G * 0.49f, FillCol.B * 0.44f, FillCol.A);
+	FLinearColor Rim = BorderCol;
+	Rim.A *= (Width < 80.f * UiScale ? 0.7f : 0.34f);
+	DrawRect(Glass, X, Y, Width, Height);
+	DrawRect(Rim, X, Y, Width, 1.f);
+	DrawRect(Rim, X, Y + Height - 1.f, Width, 1.f);
+	DrawRect(Rim, X, Y, 1.f, Height);
+	DrawRect(Rim, X + Width - 1.f, Y, 1.f, Height);
+	DrawRect(BorderCol, X, Y, Index, Edge);
+	DrawRect(BorderCol, X + Width - Index, Y, Index, Edge);
 }
 
 void ATypeceptorHUD::DrawWordAndMeaningBadge(
@@ -1365,7 +1375,7 @@ void ATypeceptorHUD::DrawWordAndMeaningBadge(
 	{
 		const FLinearColor BgCol = bHovered
 			? FLinearColor(0.10f, 0.22f, 0.35f, 0.96f)
-			: FLinearColor(0.01f, 0.03f, 0.08f, 0.92f);
+			: FLinearColor(0.008f, 0.023f, 0.042f, 0.81f);
 		const FLinearColor BrdCol = bHovered ? FLinearColor::White : AccentCol;
 		DrawBoxWithBorder(PlateRect.Min.X, PlateRect.Min.Y, PlateRect.GetSize().X, PlateRect.GetSize().Y,
 			BgCol, BrdCol, (MatchedLen > 0 || bHovered) ? 2.8f : 1.9f);
