@@ -56,6 +56,7 @@ ATypeceptorEnemy::ATypeceptorEnemy()
 	ShieldMesh->SetupAttachment(EnemyMesh);
 	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ShieldMesh->SetCastShadow(false);
+	ShieldMesh->bDisallowNanite = true;
 	ShieldMesh->SetVisibility(false);
 	ShieldMesh->PrimaryComponentTick.bCanEverTick = false;
 
@@ -63,6 +64,7 @@ ATypeceptorEnemy::ATypeceptorEnemy()
 	ThrusterConeLeft->SetupAttachment(EnemyMesh);
 	ThrusterConeLeft->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThrusterConeLeft->SetCastShadow(false);
+	ThrusterConeLeft->bDisallowNanite = true;
 	ThrusterConeLeft->SetVisibility(false);
 	ThrusterConeLeft->PrimaryComponentTick.bCanEverTick = false;
 
@@ -70,6 +72,7 @@ ATypeceptorEnemy::ATypeceptorEnemy()
 	ThrusterConeRight->SetupAttachment(EnemyMesh);
 	ThrusterConeRight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThrusterConeRight->SetCastShadow(false);
+	ThrusterConeRight->bDisallowNanite = true;
 	ThrusterConeRight->SetVisibility(false);
 	ThrusterConeRight->PrimaryComponentTick.bCanEverTick = false;
 }
@@ -143,22 +146,23 @@ void ATypeceptorEnemy::InitializeEnemy(
 	switch (EnemyKind)
 	{
 	case ETypeceptorEnemyKind::SwarmDrone:
+		// F-16C Fighting Falcon (战隼轻型主力战机)
 		ChosenMesh = Assets.SwarmDroneMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(2.10f));
-		// Kid-friendly survival time (26s in early waves, never < 14s), while 3D flight spiral looks fast & exciting!
+		EnemyMesh->SetRelativeScale3D(FVector(1.32f));
 		CloseDuration = FMath::Max(14.0f, 28.0f - InWaveNumber * 0.9f);
 		break;
 
 	case ETypeceptorEnemyKind::LightInterceptor:
-		ChosenMesh = Assets.EnemyInterceptorMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(1.55f));
+		// 50/50 Multi-Nation 5th-Gen Air-Superiority Mainline Fighters: F-22A Raptor & Sukhoi Su-57!
+		ChosenMesh = (Assets.EnemySu57Mesh && FMath::FRand() < 0.48f) ? Assets.EnemySu57Mesh : Assets.EnemyInterceptorMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(1.26f));
 		AttackCooldown = FMath::Max(11.0f, 20.0f - InWaveNumber * 0.65f);
 		AttackTimer = FMath::FRandRange(0.0f, AttackCooldown * 0.35f);
 		break;
 
 	case ETypeceptorEnemyKind::IncomingMissile:
 		ChosenMesh = Assets.MissileMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(2.05f));
+		EnemyMesh->SetRelativeScale3D(FVector(1.65f));
 		CloseDuration = FMath::Max(9.5f, 14.5f - InWaveNumber * 0.30f);
 		if (GetWorld())
 		{
@@ -174,22 +178,25 @@ void ATypeceptorEnemy::InitializeEnemy(
 		break;
 
 	case ETypeceptorEnemyKind::HeavyGunship:
+		// F-15EX Eagle II (重型双发主力战机 — 2-stage reinforced titanium airframe!)
 		ChosenMesh = Assets.HeavyGunshipMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(1.55f));
+		EnemyMesh->SetRelativeScale3D(FVector(1.30f));
 		RemainingStages = 2;
 		AttackCooldown = FMath::Max(12.5f, 19.0f - InWaveNumber * 0.50f);
 		AttackTimer = AttackCooldown * 0.30f;
 		break;
 
 	case ETypeceptorEnemyKind::EWJammer:
+		// E-2D Advanced Hawkeye AWACS (鹰眼舰载预警电子战机)
 		ChosenMesh = Assets.EWJammerMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(1.60f));
+		EnemyMesh->SetRelativeScale3D(FVector(1.20f));
 		AttackCooldown = 14.0f;
 		break;
 
 	case ETypeceptorEnemyKind::ArsenalBoss:
+		// Northrop B-2A Spirit Flying-Wing Stealth Strategic Bomber Boss (B-2 幽灵隐身战略轰炸机)
 		ChosenMesh = Assets.BossHullMesh;
-		EnemyMesh->SetRelativeScale3D(FVector(1.25f));
+		EnemyMesh->SetRelativeScale3D(FVector(1.18f));
 		RemainingStages = 2;
 		bCoreProtectedByParts = true;
 		AttackCooldown = 15.0f;
@@ -225,54 +232,52 @@ void ATypeceptorEnemy::InitializeEnemy(
 		}
 	}
 
-	// Attach glowing red thruster cones from preloaded cache
-	if (Assets.AfterburnerConeMesh)
+	// Attach realistic hydrocarbon Mach-diamond thruster plumes (skip turboprop E-2D AWACS!)
+	if (Assets.AfterburnerConeMesh && EnemyKind != ETypeceptorEnemyKind::EWJammer)
 	{
 		UMaterialInterface* RedFlame = Assets.MatAfterburnerRed;
+		auto ApplyAllSlots = [](UStaticMeshComponent* Comp, UMaterialInterface* Mat)
+		{
+			if (!Comp || !Mat) return;
+			for (int32 m = 0; m < FMath::Max(1, Comp->GetNumMaterials()); ++m)
+			{
+				Comp->SetMaterial(m, Mat);
+			}
+		};
+
 		if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 		{
 			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Trail"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(0.85f, 0.42f, 0.42f));
-			if (RedFlame) ThrusterConeLeft->SetMaterial(0, RedFlame);
+			ThrusterConeLeft->SetRelativeScale3D(FVector(0.55f, 0.36f, 0.36f));
+			ApplyAllSlots(ThrusterConeLeft, RedFlame);
 			ThrusterConeLeft->SetVisibility(true);
 		}
 		else if (EnemyKind == ETypeceptorEnemyKind::SwarmDrone || (EnemyKind == ETypeceptorEnemyKind::BossSubPart && EnemyMesh->DoesSocketExist(TEXT("SOCKET_Afterburner"))))
 		{
 			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(0.95f, 0.72f, 0.72f));
-			if (RedFlame) ThrusterConeLeft->SetMaterial(0, RedFlame);
+			ThrusterConeLeft->SetRelativeScale3D(FVector(0.75f, 0.72f, 0.72f));
+			ApplyAllSlots(ThrusterConeLeft, RedFlame);
 			ThrusterConeLeft->SetVisibility(true);
 		}
 		else if (EnemyMesh->DoesSocketExist(TEXT("SOCKET_Afterburner_L")))
 		{
 			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner_L"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(1.15f, 0.90f, 0.90f));
+			ThrusterConeLeft->SetRelativeScale3D(FVector(0.78f, 0.76f, 0.76f));
 			ThrusterConeRight->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeRight->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner_R"));
-			ThrusterConeRight->SetRelativeScale3D(FVector(1.15f, 0.90f, 0.90f));
-			if (RedFlame)
-			{
-				ThrusterConeLeft->SetMaterial(0, RedFlame);
-				ThrusterConeRight->SetMaterial(0, RedFlame);
-			}
+			ThrusterConeRight->SetRelativeScale3D(FVector(0.78f, 0.76f, 0.76f));
+			ApplyAllSlots(ThrusterConeLeft, RedFlame);
+			ApplyAllSlots(ThrusterConeRight, RedFlame);
 			ThrusterConeLeft->SetVisibility(true);
 			ThrusterConeRight->SetVisibility(true);
 		}
 	}
 
-	if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship && Assets.ShieldSphereMesh)
-	{
-		ShieldMesh->SetStaticMesh(Assets.ShieldSphereMesh);
-		ShieldMesh->SetRelativeScale3D(FVector(12.5f, 10.5f, 4.2f));
-		if (Assets.MatShieldAmber)
-		{
-			ShieldMesh->SetMaterial(0, Assets.MatShieldAmber);
-		}
-		ShieldMesh->SetVisibility(true);
-	}
+	// Keep sci-fi energy bubble hidden so F-15EX renders with pure realistic military steel aesthetic!
+	ShieldMesh->SetVisibility(false);
 
 	if (EnemyKind == ETypeceptorEnemyKind::BossSubPart && InParentBoss && InParentBoss->EnemyMesh)
 	{
@@ -298,7 +303,8 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 	}
 
 	const float ClampedDt = FMath::Clamp(DeltaTime, 0.001f, 0.05f);
-	const float TimeScale = GM->GetEnemyTimeScale();
+	const float EcmSlow = 1.0f / (1.0f + 0.18f * GM->GetUpgradeRank(ETypeceptorUpgradeId::LaserCIWS));
+	const float TimeScale = GM->GetEnemyTimeScale() * EcmSlow;
 	const float ScaledDt = ClampedDt * TimeScale;
 
 	if (EmpStunRemaining > 0.0f)
@@ -316,12 +322,12 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 	const FVector JetPos = PlayerJet->GetActorLocation();
 	FEnemyDogfightState& St = GEnemyStates.FindOrAdd(this);
 
-	// Dynamic enemy afterburner flicker
-	const float FlamePulse = 0.92f + 0.22f * FMath::Sin(LifeTime * 52.0f + PhaseSeed);
+	// Dynamic enemy afterburner Mach-diamond flicker
+	const float FlamePulse = 0.94f + 0.14f * FMath::Sin(LifeTime * 56.0f + PhaseSeed);
 	if (ThrusterConeLeft && ThrusterConeLeft->IsVisible())
 	{
-		const float BaseL = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.85f : 1.15f;
-		const float BaseR = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.42f : 0.88f;
+		const float BaseL = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.55f : 0.78f;
+		const float BaseR = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.36f : 0.76f;
 		ThrusterConeLeft->SetRelativeScale3D(FVector(BaseL * FlamePulse, BaseR, BaseR));
 		if (ThrusterConeRight && ThrusterConeRight->IsVisible())
 		{

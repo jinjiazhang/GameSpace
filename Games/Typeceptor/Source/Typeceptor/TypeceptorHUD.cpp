@@ -1,4 +1,5 @@
 #include "TypeceptorHUD.h"
+#include "TypeceptorAssets.h"
 #include "TypeceptorGameMode.h"
 #include "TypeceptorJetPawn.h"
 #include "TypeceptorEnemy.h"
@@ -318,22 +319,22 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 	DrawBoxWithBorder(Pad, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
 
 	const float HullPct = FMath::Clamp(GM->GetPlayerHull() / FMath::Max(1.0f, GM->GetMaxPlayerHull()), 0.0f, 1.0f);
-	const FLinearColor HullCol = (HullPct > 0.40f) ? FLinearColor(0.20f, 1.0f, 0.65f) : FLinearColor(1.0f, 0.25f, 0.20f);
-	DrawVectorText(FString::Printf(TEXT("战机护盾  %.0f / %.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 14.f, 20.f, 13, HullCol, true, 0.f, false);
+	const FLinearColor HullCol = (HullPct > 0.40f) ? FLinearColor(0.24f, 0.96f, 0.62f) : FLinearColor(1.0f, 0.25f, 0.20f);
+	DrawVectorText(FString::Printf(TEXT("歼-20 机体装甲  %.0f / %.0f"), GM->GetPlayerHull(), GM->GetMaxPlayerHull()), Pad + 14.f, 20.f, 13, HullCol, true, 0.f, false);
 	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 41.f * UiScale, PanelW - 28.f, 11.f * UiScale);
 	DrawRect(HullCol, Pad + 14.f, 41.f * UiScale, (PanelW - 28.f) * HullPct, 11.f * UiScale);
 
-	const float EnPct = FMath::Clamp(GM->GetTacticalEnergy() / 100.0f, 0.0f, 1.0f);
-	DrawVectorText(FString::Printf(TEXT("技能能量  %.0f%%"), GM->GetTacticalEnergy()), Pad + 14.f, 55.f * UiScale, 12, FLinearColor(0.35f, 0.94f, 1.0f), true, 0.f, false);
+	const float EnPct = FMath::Clamp(GM->GetTacticalEnergy() / 80.0f, 0.0f, 1.0f);
+	DrawVectorText(FString::Printf(TEXT("应急热诱弹充能  %.0f%%"), FMath::Min(100.f, EnPct * 100.f)), Pad + 14.f, 55.f * UiScale, 12, FLinearColor(0.95f, 0.80f, 0.30f), true, 0.f, false);
 	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 74.f * UiScale, PanelW - 28.f, 9.f * UiScale);
-	DrawRect(FLinearColor(0.10f, 0.88f, 1.0f), Pad + 14.f, 74.f * UiScale, (PanelW - 28.f) * EnPct, 9.f * UiScale);
+	DrawRect(FLinearColor(0.96f, 0.74f, 0.18f), Pad + 14.f, 74.f * UiScale, (PanelW - 28.f) * EnPct, 9.f * UiScale);
 
 	const int32 Cleared = GM->GetWaveClearedCount();
 	const int32 Quota = FMath::Max(1, GM->GetWaveTotalQuota());
 	const FString BiomeStr = GM->GetCurrentBiomeName();
 	const FString WaveStr = (GM->GetCurrentWave() % 5 == 0 && GM->GetCurrentWave() > 0)
-		? FString::Printf(TEXT("第 %d 关 【%s · 母舰决战】  |  进度 %d / %d  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
-		: FString::Printf(TEXT("第 %d 关 【%s】  |  本关敌机 %d / %d 架  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
+		? FString::Printf(TEXT("第 %d 关 【%s · 拦截 B-2 幽灵】  |  进度 %d / %d  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
+		: FString::Printf(TEXT("第 %d 关 【%s】  |  拦截敌机 %d / %d 架  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
 	const FVector2D WaveSz = MeasureVectorText(WaveStr, 15, 0.4f, false);
 	const float MidBoxW = WaveSz.X + 48.f;
 	const float MidBoxX = W * 0.5f - MidBoxW * 0.5f;
@@ -624,9 +625,6 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 	if (!bExactLocked && !Buf.IsEmpty())
 	{
 		if ((Buf.Equals(TEXT("flare"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Flare)) ||
-			(Buf.Equals(TEXT("focus"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Focus)) ||
-			(Buf.Equals(TEXT("repair"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Repair)) ||
-			(Buf.Equals(TEXT("salvo"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Salvo)) ||
 			(GM->GetGamePhase() == ETypeceptorGamePhase::Upgrading && (Buf.Equals(TEXT("a"), ESearchCase::IgnoreCase) || Buf.Equals(TEXT("b"), ESearchCase::IgnoreCase) || Buf.Equals(TEXT("c"), ESearchCase::IgnoreCase))) ||
 			(GM->GetGamePhase() == ETypeceptorGamePhase::GameOver && Buf.Equals(TEXT("retry"), ESearchCase::IgnoreCase)))
 		{
@@ -636,9 +634,9 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 	const FLinearColor FrameTint = bExactLocked
 		? FLinearColor(1.0f, 0.25f, 0.25f, 1.0f)
-		: (Buf.IsEmpty() ? FLinearColor(0.18f, 0.90f, 1.0f, 0.92f) : FLinearColor(1.0f, 0.78f, 0.16f, 0.98f));
+		: (Buf.IsEmpty() ? FLinearColor(0.22f, 0.86f, 0.72f, 0.90f) : FLinearColor(1.0f, 0.78f, 0.16f, 0.98f));
 
-	DrawBoxWithBorder(BarX, BarY, BarW, BarH, FLinearColor(0.01f, 0.03f, 0.07f, 0.92f), FrameTint, 2.5f);
+	DrawBoxWithBorder(BarX, BarY, BarW, BarH, FLinearColor(0.01f, 0.03f, 0.06f, 0.92f), FrameTint, 2.5f);
 	if (TexCenterFcsBar)
 	{
 		Canvas->K2_DrawTexture(TexCenterFcsBar, FVector2D(BarX, BarY), FVector2D(BarW, BarH),
@@ -647,15 +645,15 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 	if (GM->GetGamePhase() == ETypeceptorGamePhase::Upgrading && Buf.IsEmpty())
 	{
-		const FString Prompt = TEXT("点击上方强化卡片，或按数字键 1 / 2 / 3 装备");
+		const FString Prompt = TEXT("点击上方歼-20改装方案，或按数字键 1 / 2 / 3 装备");
 		const FVector2D PSz = MeasureVectorText(Prompt, 16, 0.4f, false);
-		DrawVectorText(Prompt, W * 0.5f - PSz.X * 0.5f, BarY + 19.f * UiScale, 16, FLinearColor(0.35f, 0.96f, 1.0f, 0.95f), true, 0.4f, false);
+		DrawVectorText(Prompt, W * 0.5f - PSz.X * 0.5f, BarY + 19.f * UiScale, 16, FLinearColor(0.35f, 0.96f, 0.80f, 0.95f), true, 0.4f, false);
 	}
 	else if (Buf.IsEmpty())
 	{
-		const FString Prompt = TEXT("拼写飞机上的小写单词...");
-		const FVector2D PSz = MeasureVectorText(Prompt, 20, 0.5f, false);
-		DrawVectorText(Prompt, W * 0.5f - PSz.X * 0.5f, BarY + 15.f * UiScale, 20, FLinearColor(0.60f, 0.86f, 0.96f, 0.88f), true, 0.5f, false);
+		const FString Prompt = TEXT("输入敌机完整单词，发射霹雳-15导弹...");
+		const FVector2D PSz = MeasureVectorText(Prompt, 19, 0.5f, false);
+		DrawVectorText(Prompt, W * 0.5f - PSz.X * 0.5f, BarY + 15.f * UiScale, 19, FLinearColor(0.66f, 0.90f, 0.86f, 0.88f), true, 0.5f, false);
 	}
 	else if (LockedEnemy && !LockedEnemy->ChineseMeaning.IsEmpty())
 	{
@@ -672,8 +670,8 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 	}
 
 	const FString SubHint = bExactLocked
-		? TEXT(">> 单词已锁定并朗读！按【空格键】发射追踪导弹！ <<")
-		: TEXT("键盘输入单词 + 按【空格键】发射导弹   |   鼠标点击单词牌可听发音");
+		? TEXT(">> 火控雷达已锁定并朗读！按【空格键】发射霹雳-15空空导弹！ <<")
+		: TEXT("歼-20 平显火控：完整输入单词 + 按【空格键】发射导弹  |  点击单词牌可听发音");
 	const FVector2D HintSz = MeasureVectorText(SubHint, 12, 0.3f, false);
 	DrawVectorText(SubHint, W * 0.5f - HintSz.X * 0.5f, BarY + BarH - 37.f * UiScale, 12, FrameTint, true, 0.3f, false);
 
@@ -695,55 +693,38 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		});
 	}
 
-	// 4 Interactive Skill Pods with prominent Chinese skill names!
-	const float PodW = 136.0f * UiScale;
-	const float PodH = 84.0f * UiScale;
-	const float Gap = 10.0f * UiScale;
-	struct FSkillSlotInfo
+	// Single Compact Realistic Emergency Countermeasure Pod (Flare ONLY — decoys incoming enemy missiles, never auto-kills fighters!)
 	{
-		ETypeceptorSkillId Id;
-		const TCHAR* Code;
-		const TCHAR* CnName;
-		UTexture2D* Icon;
-		FLinearColor Col;
-		float OffsetX;
-	};
-	const FSkillSlotInfo Slots[4] = {
-		{ ETypeceptorSkillId::Flare,  TEXT("flare"),  TEXT("热诱弹"), TexIconFlare,  FLinearColor(1.0f, 0.76f, 0.14f), BarX - (PodW * 2 + Gap * 2) },
-		{ ETypeceptorSkillId::Focus,  TEXT("focus"),  TEXT("慢动作"), TexIconFocus,  FLinearColor(0.12f, 1.0f, 0.70f), BarX - (PodW + Gap) },
-		{ ETypeceptorSkillId::Repair, TEXT("repair"), TEXT("修护盾"), TexIconRepair, FLinearColor(0.22f, 1.0f, 0.45f), BarX + BarW + Gap },
-		{ ETypeceptorSkillId::Salvo,  TEXT("salvo"),  TEXT("全齐射"), TexIconSalvo,  FLinearColor(0.15f, 0.90f, 1.0f), BarX + BarW + PodW + Gap * 2 }
-	};
-
-	for (const FSkillSlotInfo& S : Slots)
-	{
-		const bool bReady = GM->CanActivateSkill(S.Id);
-		const FBox2D PodBox(FVector2D(S.OffsetX, BarY + 6.f * UiScale), FVector2D(S.OffsetX + PodW, BarY + 6.f * UiScale + PodH));
+		const float PodW = 148.0f * UiScale;
+		const float PodH = 84.0f * UiScale;
+		const float PodX = BarX + BarW + 14.0f * UiScale;
+		const bool bReady = GM->CanActivateSkill(ETypeceptorSkillId::Flare);
+		const FBox2D PodBox(FVector2D(PodX, BarY + 6.f * UiScale), FVector2D(PodX + PodW, BarY + 6.f * UiScale + PodH));
 		const bool bHovered = bReady && bHasMouse && PodBox.IsInside(MousePos);
 
-		const FLinearColor PodCol = bReady ? (bHovered ? FLinearColor::White : S.Col) : FLinearColor(0.42f, 0.50f, 0.58f, 0.55f);
-		const FLinearColor BgCol = bHovered ? FLinearColor(0.12f, 0.22f, 0.34f, 0.96f) : FLinearColor(0.01f, 0.04f, 0.08f, bReady ? 0.90f : 0.60f);
-		DrawBoxWithBorder(PodBox.Min.X, PodBox.Min.Y, PodW, PodH, BgCol, PodCol, bHovered ? 3.0f : (bReady ? 2.2f : 1.2f));
+		const FLinearColor ReadyCol(1.0f, 0.76f, 0.18f);
+		const FLinearColor PodCol = bReady ? (bHovered ? FLinearColor::White : ReadyCol) : FLinearColor(0.42f, 0.48f, 0.54f, 0.55f);
+		const FLinearColor BgCol = bHovered ? FLinearColor(0.16f, 0.22f, 0.28f, 0.96f) : FLinearColor(0.01f, 0.04f, 0.07f, bReady ? 0.90f : 0.58f);
+		DrawBoxWithBorder(PodBox.Min.X, PodBox.Min.Y, PodW, PodH, BgCol, PodCol, bHovered ? 2.8f : (bReady ? 2.0f : 1.2f));
 
-		if (S.Icon)
+		if (TexIconFlare)
 		{
-			const float IcSz = 46.0f * UiScale;
-			Canvas->K2_DrawTexture(S.Icon, FVector2D(PodBox.Min.X + 6.f * UiScale, PodBox.Min.Y + 18.f * UiScale), FVector2D(IcSz, IcSz),
-				FVector2D::ZeroVector, FVector2D::UnitVector, bReady ? S.Col : PodCol, BLEND_Translucent);
+			const float IcSz = 42.0f * UiScale;
+			Canvas->K2_DrawTexture(TexIconFlare, FVector2D(PodBox.Min.X + 6.f * UiScale, PodBox.Min.Y + 20.f * UiScale), FVector2D(IcSz, IcSz),
+				FVector2D::ZeroVector, FVector2D::UnitVector, bReady ? ReadyCol : PodCol, BLEND_Translucent);
 		}
-		const FString CmdStr = S.Code;
+		const FString CmdStr(TEXT("flare"));
 		const int32 MatchLen = (bReady && !Buf.IsEmpty() && CmdStr.StartsWith(Buf, ESearchCase::IgnoreCase)) ? Buf.Len() : 0;
-		DrawWordAndMeaningBadge(CmdStr, S.CnName, MatchLen, PodBox.Min.X + 90.f * UiScale, PodBox.Min.Y + 34.f * UiScale, 16, PodCol, false, false);
+		DrawWordAndMeaningBadge(CmdStr, TEXT("应急热诱弹"), MatchLen, PodBox.Min.X + 94.f * UiScale, PodBox.Min.Y + 34.f * UiScale, 15, PodCol, false, false);
 
-		const FString SubStr = bReady ? (bHovered ? TEXT("点击释放") : TEXT("已就绪")) : FString::Printf(TEXT("需 %d 能量"), GM->GetSkillEnergyCost(S.Id));
-		DrawVectorText(SubStr, PodBox.Min.X + 58.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
+		const FString SubStr = bReady ? (bHovered ? TEXT("点击偏转导弹") : TEXT("防导弹已就绪")) : TEXT("仅应急防导弹");
+		DrawVectorText(SubStr, PodBox.Min.X + 54.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
 
 		if (bReady)
 		{
-			const ETypeceptorSkillId CapturedSkill = S.Id;
-			RegisterButton(PodBox, [GM, CapturedSkill]()
+			RegisterButton(PodBox, [GM]()
 			{
-				if (GM) GM->TriggerSkillById(CapturedSkill);
+				if (GM) GM->TriggerSkillById(ETypeceptorSkillId::Flare);
 			});
 		}
 	}

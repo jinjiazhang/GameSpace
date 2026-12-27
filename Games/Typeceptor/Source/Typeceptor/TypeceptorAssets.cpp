@@ -6,11 +6,12 @@
 namespace
 {
 	FTypeceptorAssetCache GCache;
+	constexpr int32 kAssetRevision = 4;
 }
 
 const FTypeceptorAssetCache& FTypeceptorAssetCache::Get()
 {
-	if (!GCache.bLoaded || !GCache.EnvTerrainTileMesh || !GCache.MatEnvDynamicBiome)
+	if (GCache.LoadedRevision != kAssetRevision || !GCache.PlayerJetMesh || !GCache.MatEnvDynamicBiome)
 	{
 		PreloadAll();
 	}
@@ -19,11 +20,12 @@ const FTypeceptorAssetCache& FTypeceptorAssetCache::Get()
 
 void FTypeceptorAssetCache::PreloadAll()
 {
-	GCache.bLoaded = true;
+	GCache.LoadedRevision = kAssetRevision;
 
 	GCache.PlayerJetMesh        = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_PlayerJet_Typeceptor.SM_PlayerJet_Typeceptor"));
 	GCache.MissileMesh          = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Missile_FoxTwo.SM_Missile_FoxTwo"));
 	GCache.EnemyInterceptorMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Enemy_Interceptor.SM_Enemy_Interceptor"));
+	GCache.EnemySu57Mesh        = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Enemy_Su57.SM_Enemy_Su57"));
 	GCache.SwarmDroneMesh       = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Enemy_SwarmDrone.SM_Enemy_SwarmDrone"));
 	GCache.HeavyGunshipMesh     = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Enemy_HeavyGunship.SM_Enemy_HeavyGunship"));
 	GCache.EWJammerMesh         = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Meshes/SM_Enemy_EWJammer.SM_Enemy_EWJammer"));
@@ -40,31 +42,22 @@ void FTypeceptorAssetCache::PreloadAll()
 
 	GCache.EnvTerrainTileMesh   = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_TerrainTile.SM_Env_TerrainTile"));
 	GCache.EnvIslandRockMesh    = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_FloatingIsland_Rock.SM_Env_FloatingIsland_Rock"));
-	GCache.EnvIslandCapMesh     = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_FloatingIsland_Cap.SM_Env_FloatingIsland_Cap"));
-	GCache.EnvCanyonArchMesh    = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_CanyonArch.SM_Env_CanyonArch"));
 	GCache.EnvCloudClusterMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_CloudCluster.SM_Env_CloudCluster"));
-	GCache.EnvSkyPylonBodyMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_SkyPylon_Body.SM_Env_SkyPylon_Body"));
-	GCache.EnvSkyPylonRingMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/Environment/SM_Env_SkyPylon_Ring.SM_Env_SkyPylon_Ring"));
 
 	GCache.MatEnvDynamicBiome   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Env_DynamicBiome.M_Env_DynamicBiome"));
-
+	GCache.MatEnvRealisticCloud = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Env_RealisticCloud.M_Env_RealisticCloud"));
 	GCache.MatEmissiveRed       = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Meshes/M_Emissive_Red.M_Emissive_Red"));
 	GCache.MatEmissiveAmber     = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_Emissive_Amber.M_Emissive_Amber"));
 	if (!GCache.MatEmissiveAmber) GCache.MatEmissiveAmber = GCache.MatEmissiveRed;
 
 	GCache.MatAfterburnerCyan   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_AfterburnerCyan.M_VFX_AfterburnerCyan"));
-	if (!GCache.MatAfterburnerCyan)
-	{
-		GCache.MatAfterburnerCyan = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Meshes/M_Emissive_Cyan.M_Emissive_Cyan"));
-	}
 	GCache.MatAfterburnerRed    = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_AfterburnerRed.M_VFX_AfterburnerRed"));
-	if (!GCache.MatAfterburnerRed) GCache.MatAfterburnerRed = GCache.MatEmissiveRed;
-
+	GCache.MatMissileSmoke      = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_MissileSmoke.M_VFX_MissileSmoke"));
 	GCache.MatShieldCyan        = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_ShieldCyan.M_VFX_ShieldCyan"));
 	GCache.MatShieldAmber       = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_ShieldAmber.M_VFX_ShieldAmber"));
 	GCache.MatExplosionCore     = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_ExplosionCore.M_VFX_ExplosionCore"));
-	if (!GCache.MatExplosionCore) GCache.MatExplosionCore = GCache.MatEmissiveRed;
 	GCache.MatShockwave         = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_Shockwave.M_VFX_Shockwave"));
+	if (!GCache.MatMissileSmoke) GCache.MatMissileSmoke = GCache.MatShockwave;
 
 	GCache.SfxKeyClick          = LoadObject<USoundWave>(nullptr, TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"));
 	GCache.SfxRadarLock         = LoadObject<USoundWave>(nullptr, TEXT("/Game/Typeceptor/Audio/SFX_RadarLockTone.SFX_RadarLockTone"));
@@ -75,7 +68,6 @@ void FTypeceptorAssetCache::PreloadAll()
 	GCache.SfxFlareSalvo        = LoadObject<USoundWave>(nullptr, TEXT("/Game/Typeceptor/Audio/SFX_FlareSalvo.SFX_FlareSalvo"));
 	GCache.SfxUpgrade           = LoadObject<USoundWave>(nullptr, TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"));
 
-	// Keep all cached UObjects rooted against Garbage Collection across map transitions!
 	auto RootIfValid = [](UObject* Obj)
 	{
 		if (Obj && !Obj->IsRooted())
@@ -86,6 +78,7 @@ void FTypeceptorAssetCache::PreloadAll()
 	RootIfValid(GCache.PlayerJetMesh);
 	RootIfValid(GCache.MissileMesh);
 	RootIfValid(GCache.EnemyInterceptorMesh);
+	RootIfValid(GCache.EnemySu57Mesh);
 	RootIfValid(GCache.SwarmDroneMesh);
 	RootIfValid(GCache.HeavyGunshipMesh);
 	RootIfValid(GCache.EWJammerMesh);
@@ -100,14 +93,12 @@ void FTypeceptorAssetCache::PreloadAll()
 	RootIfValid(GCache.DebrisMeshB);
 	RootIfValid(GCache.EnvTerrainTileMesh);
 	RootIfValid(GCache.EnvIslandRockMesh);
-	RootIfValid(GCache.EnvIslandCapMesh);
-	RootIfValid(GCache.EnvCanyonArchMesh);
 	RootIfValid(GCache.EnvCloudClusterMesh);
-	RootIfValid(GCache.EnvSkyPylonBodyMesh);
-	RootIfValid(GCache.EnvSkyPylonRingMesh);
 	RootIfValid(GCache.MatEnvDynamicBiome);
+	RootIfValid(GCache.MatEnvRealisticCloud);
 	RootIfValid(GCache.MatAfterburnerCyan);
 	RootIfValid(GCache.MatAfterburnerRed);
+	RootIfValid(GCache.MatMissileSmoke);
 	RootIfValid(GCache.MatShieldCyan);
 	RootIfValid(GCache.MatShieldAmber);
 	RootIfValid(GCache.MatExplosionCore);

@@ -17,9 +17,15 @@
 namespace
 {
 	constexpr int32 kNumTerrainTiles = 10;
-	constexpr int32 kNumCloudClusters = 24;
-	constexpr int32 kNumFlankLandmarks = 18;
-	constexpr int32 kNumFlyThroughArches = 5;
+	constexpr int32 kNumCloudClusters = 22;
+	constexpr int32 kNumMountainMassifs = 18;
+	constexpr float kTerrainTileScaleX = 1.36f;
+	constexpr float kTerrainTileScaleY = 1.55f;
+	constexpr float kTerrainTileScaleZ = 0.88f;
+	constexpr float kSeaFloorOffsetZ   = -7800.0f;
+
+	FLinearColor GCurPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
+	FLinearColor GTgtPeakCol(0.55f, 0.60f, 0.66f, 1.0f);
 }
 
 ATypeceptorSkyScenery::ATypeceptorSkyScenery()
@@ -34,15 +40,15 @@ FString ATypeceptorSkyScenery::GetBiomeNameForWave(int32 WaveNumber)
 {
 	if (WaveNumber > 0 && WaveNumber % 5 == 0)
 	{
-		return TEXT("雷暴云渊");
+		return TEXT("雷暴锋面");
 	}
 	switch ((FMath::Max(1, WaveNumber) - 1) % 5)
 	{
-	case 0: return TEXT("碧海浮岛");
-	case 1: return TEXT("赤红峡谷");
-	case 2: return TEXT("晚霞天城");
-	case 3: return TEXT("极光星夜");
-	default: return TEXT("雷暴云渊");
+	case 0: return TEXT("东海碧波");
+	case 1: return TEXT("昆仑雪岭");
+	case 2: return TEXT("大漠落日");
+	case 3: return TEXT("破晓云海");
+	default: return TEXT("雷暴锋面");
 	}
 }
 
@@ -50,15 +56,15 @@ FString ATypeceptorSkyScenery::GetBiomeSubtitleForWave(int32 WaveNumber)
 {
 	if (WaveNumber > 0 && WaveNumber % 5 == 0)
 	{
-		return TEXT("闪电风暴防线 · 巨型空中母舰决战");
+		return TEXT("远洋雷暴防线 · 拦截 B-2 幽灵隐身战略轰炸机");
 	}
 	switch ((FMath::Max(1, WaveNumber) - 1) % 5)
 	{
-	case 0: return TEXT("晴空碧海低空掠行 · 浮空群岛航线");
-	case 1: return TEXT("红岩奇峰大峡谷 · 巨型石拱门穿行");
-	case 2: return TEXT("黄金落日云海 · 浮空航标信标群");
-	case 3: return TEXT("深空极光夜航 · 霓虹水晶阵列");
-	default: return TEXT("高空雷暴云核 · 全速突防");
+	case 0: return TEXT("东海防空识别区 · 歼-20 远海制空巡航");
+	case 1: return TEXT("高原雪山峡谷 · 超音速低空突防");
+	case 2: return TEXT("西北戈壁大峡谷 · 黄昏实战拦截");
+	case 3: return TEXT("平流层破晓晨曦 · 隐身超视距猎杀");
+	default: return TEXT("风暴雷云空域 · 全天候国土防空");
 	}
 }
 
@@ -76,34 +82,34 @@ void ATypeceptorSkyScenery::BeginPlay()
 		for (TActorIterator<AVolumetricCloud> It(World); It; ++It) { CachedVolCloud = *It; break; }
 	}
 
-	UMaterialInterface* BaseBiomeMat = Assets.MatEnvDynamicBiome ? Assets.MatEnvDynamicBiome : Assets.MatShieldCyan;
-	if (BaseBiomeMat)
+	if (Assets.MatEnvDynamicBiome)
 	{
-		MidTerrain   = UMaterialInstanceDynamic::Create(BaseBiomeMat, this);
-		MidRockMain  = UMaterialInstanceDynamic::Create(BaseBiomeMat, this);
-		MidAccentTop = UMaterialInstanceDynamic::Create(BaseBiomeMat, this);
-		MidCloud     = UMaterialInstanceDynamic::Create(BaseBiomeMat, this);
-		MidGlowRing  = UMaterialInstanceDynamic::Create(BaseBiomeMat, this);
+		MidTerrain  = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
+		MidRockMain = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
+	}
+	UMaterialInterface* CloudBaseMat = Assets.MatEnvRealisticCloud ? Assets.MatEnvRealisticCloud : Assets.MatEnvDynamicBiome;
+	if (CloudBaseMat)
+	{
+		MidCloud = UMaterialInstanceDynamic::Create(CloudBaseMat, this);
 	}
 
-	// Auto-detect imported FBX axis orientation from mesh bounding box so seamless tiling is 100% exact!
-	TerrainTileLengthCm = 8000.0f;
+	TerrainTileLengthCm = 12000.0f;
 	bRotateTerrain90 = false;
 	if (Assets.EnvTerrainTileMesh)
 	{
 		const FBoxSphereBounds Bnds = Assets.EnvTerrainTileMesh->GetBounds();
 		if (Bnds.BoxExtent.X > Bnds.BoxExtent.Y)
 		{
-			// FBX rotated 90 deg around Z: X extent is 16000 (width), Y extent is 4000 (length)
 			bRotateTerrain90 = true;
-			TerrainTileLengthCm = FMath::Max(2000.0f, Bnds.BoxExtent.Y * 2.0f);
+			TerrainTileLengthCm = FMath::Max(4000.0f, Bnds.BoxExtent.Y * 2.0f);
 		}
 		else
 		{
 			bRotateTerrain90 = false;
-			TerrainTileLengthCm = FMath::Max(2000.0f, Bnds.BoxExtent.X * 2.0f);
+			TerrainTileLengthCm = FMath::Max(4000.0f, Bnds.BoxExtent.X * 2.0f);
 		}
 	}
+	TerrainTileLengthCm *= (kTerrainTileScaleX * 0.985f);
 
 	APawn* Jet = UGameplayStatics::GetPlayerPawn(this, 0);
 	const FVector BaseJetPos = Jet ? Jet->GetActorLocation() : FVector(0.0f, 0.0f, 180000.0f);
@@ -114,6 +120,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 		Comp->PrimaryComponentTick.bCanEverTick = false;
 		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Comp->SetCastShadow(false);
+		Comp->bDisallowNanite = true;
 		if (Mesh) Comp->SetStaticMesh(Mesh);
 		if (Mat) Comp->SetMaterial(0, Mat);
 		Comp->SetupAttachment(SceneRoot);
@@ -124,7 +131,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 		return Comp;
 	};
 
-	// 1. 10 Seamless Scrolling Valley / Ocean / Mountain Corridor Tiles underneath & flanking the jet!
+	// 1. 10 Seamless Normal-Mapped Ocean / Eroded Mountain Corridor Tiles below the jet!
 	if (Assets.EnvTerrainTileMesh)
 	{
 		const FRotator TileRot = bRotateTerrain90 ? FRotator(0.0f, 90.0f, 0.0f) : FRotator::ZeroRotator;
@@ -132,60 +139,38 @@ void ATypeceptorSkyScenery::BeginPlay()
 		{
 			UStaticMeshComponent* Tile = MakeEnvComp(FString::Printf(TEXT("TerrainTile_%d"), i), Assets.EnvTerrainTileMesh, MidTerrain);
 			const float TileX = BaseJetPos.X + (i - 1) * TerrainTileLengthCm;
-			Tile->SetWorldLocationAndRotation(FVector(TileX, 0.0f, BaseJetPos.Z - 4100.0f), TileRot);
-			Tile->SetWorldScale3D(FVector(1.02f, 1.02f, 1.0f)); // 2% overlap hides any seam
+			Tile->SetWorldLocationAndRotation(FVector(TileX, 0.0f, BaseJetPos.Z + kSeaFloorOffsetZ), TileRot);
+			Tile->SetWorldScale3D(FVector(kTerrainTileScaleX, kTerrainTileScaleY, kTerrainTileScaleZ));
 			TerrainTiles.Add(Tile);
 		}
 	}
 
-	// 2. 24 Low-Poly 3D Cumulus Cloud Clusters rushing past cockpit, wings, and lower sky!
+	// 2. 22 Soft Translucent Realistic 3D Cloud Banks drifting across the airspace!
 	if (Assets.EnvCloudClusterMesh)
 	{
 		for (int32 i = 0; i < kNumCloudClusters; ++i)
 		{
 			UStaticMeshComponent* Cloud = MakeEnvComp(FString::Printf(TEXT("CloudCluster_%d"), i), Assets.EnvCloudClusterMesh, MidCloud);
-			const float SpawnX = BaseJetPos.X + FMath::FRandRange(-2000.0f, 54000.0f);
+			const float SpawnX = BaseJetPos.X + FMath::FRandRange(-2000.0f, 68000.0f);
 			RecycleCloudComp(Cloud, SpawnX, BaseJetPos.Z, i);
 			CloudClusters.Add(Cloud);
 		}
 	}
 
-	// 3. 18 Flank Monument Landmarks (Floating Sky Islands & Futuristic Aerial Beacon Pylons)
-	NextLandmarkSpawnX = BaseJetPos.X + 2500.0f;
-	for (int32 i = 0; i < kNumFlankLandmarks; ++i)
+	// 3. 18 Grounded Eroded Alpine / Coastal / Desert Mountain Massif Peaks along both flanks!
+	NextLandmarkSpawnX = BaseJetPos.X + 2000.0f;
+	if (Assets.EnvIslandRockMesh)
 	{
-		FLandmarkSlot Slot;
-		Slot.Kind = (i % 2 == 0) ? 0 : 1;
-		Slot.BobPhase = FMath::FRandRange(0.0f, 6.28f);
-
-		UStaticMesh* MeshA = (Slot.Kind == 0) ? Assets.EnvIslandRockMesh : Assets.EnvSkyPylonBodyMesh;
-		UStaticMesh* MeshB = (Slot.Kind == 0) ? Assets.EnvIslandCapMesh : Assets.EnvSkyPylonRingMesh;
-		UMaterialInterface* MatB = (Slot.Kind == 0) ? static_cast<UMaterialInterface*>(MidAccentTop) : static_cast<UMaterialInterface*>(MidGlowRing);
-
-		Slot.PrimaryMesh = MakeEnvComp(FString::Printf(TEXT("LandmarkMain_%d"), i), MeshA, MidRockMain);
-		Slot.SecondaryMesh = MakeEnvComp(FString::Printf(TEXT("LandmarkSub_%d"), i), MeshB, MatB);
-		AllLandmarkComponents.Add(Slot.PrimaryMesh);
-		AllLandmarkComponents.Add(Slot.SecondaryMesh);
-
-		RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, BaseJetPos.Z);
-		NextLandmarkSpawnX += 3300.0f;
-		Landmarks.Add(Slot);
-	}
-
-	// 4. 5 Colossal Fly-Through Canyon Arches / Sky Gates right across the flight corridor!
-	NextArchSpawnX = BaseJetPos.X + 7500.0f;
-	if (Assets.EnvCanyonArchMesh)
-	{
-		for (int32 i = 0; i < kNumFlyThroughArches; ++i)
+		for (int32 i = 0; i < kNumMountainMassifs; ++i)
 		{
-			FLandmarkSlot ArchSlot;
-			ArchSlot.Kind = 2;
-			ArchSlot.PrimaryMesh = MakeEnvComp(FString::Printf(TEXT("CanyonArch_%d"), i), Assets.EnvCanyonArchMesh, MidRockMain);
-			AllLandmarkComponents.Add(ArchSlot.PrimaryMesh);
+			FLandmarkSlot Slot;
+			Slot.Kind = 0;
+			Slot.PrimaryMesh = MakeEnvComp(FString::Printf(TEXT("MountainPeak_%d"), i), Assets.EnvIslandRockMesh, MidRockMain);
+			AllLandmarkComponents.Add(Slot.PrimaryMesh);
 
-			RecycleLandmarkSlot(ArchSlot, NextArchSpawnX, BaseJetPos.Z);
-			NextArchSpawnX += 11800.0f;
-			Landmarks.Add(ArchSlot);
+			RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, BaseJetPos.Z);
+			NextLandmarkSpawnX += 4200.0f;
+			Landmarks.Add(Slot);
 		}
 	}
 
@@ -196,64 +181,38 @@ void ATypeceptorSkyScenery::RecycleCloudComp(UStaticMeshComponent* CloudComp, fl
 {
 	if (!CloudComp) return;
 
-	// Keep the central dogfight corridor (|Y| < 3100, Z > -1500) unobstructed so enemy jets are ALWAYS 100% clear!
-	const bool bWingLevel = (Index % 3 == 0);
+	const bool bHighFlank = (Index % 3 == 0);
 	const float SideSign = (Index % 2 == 0) ? 1.0f : -1.0f;
-	const float WorldY = bWingLevel
-		? SideSign * FMath::FRandRange(3300.0f, 10800.0f)
-		: FMath::FRandRange(-14500.0f, 14500.0f);
-	const float WorldZ = BaseAltitudeZ + (bWingLevel ? FMath::FRandRange(-850.0f, 1650.0f) : FMath::FRandRange(-3500.0f, -1750.0f));
-	const float UniformScale = FMath::FRandRange(0.95f, 2.15f);
+	const float WorldY = bHighFlank
+		? SideSign * FMath::FRandRange(5800.0f, 18500.0f)
+		: FMath::FRandRange(-22000.0f, 22000.0f);
+	const float WorldZ = BaseAltitudeZ + (bHighFlank ? FMath::FRandRange(-1200.0f, 2200.0f) : FMath::FRandRange(-5200.0f, -2600.0f));
+	const float ScaleX = FMath::FRandRange(1.4f, 3.1f);
+	const float ScaleY = FMath::FRandRange(1.5f, 3.2f);
+	const float ScaleZ = FMath::FRandRange(0.55f, 1.15f);
 
 	CloudComp->SetWorldLocationAndRotation(
 		FVector(SpawnWorldX, WorldY, WorldZ),
 		FRotator(0.0f, FMath::FRandRange(0.0f, 360.0f), 0.0f));
-	CloudComp->SetWorldScale3D(FVector(UniformScale * FMath::FRandRange(0.9f, 1.35f), UniformScale, UniformScale * 0.72f));
+	CloudComp->SetWorldScale3D(FVector(ScaleX, ScaleY, ScaleZ));
 }
 
 void ATypeceptorSkyScenery::RecycleLandmarkSlot(FLandmarkSlot& Slot, float SpawnWorldX, float BaseAltitudeZ)
 {
 	if (!Slot.PrimaryMesh) return;
 
-	if (Slot.Kind == 2)
-	{
-		// Colossal Fly-Through Canyon Arch wide enough (Y scale 1.85..2.15 -> ~110m span!) to frame the entire enemy squadron cleanly!
-		const float ArchYaw = (bRotateTerrain90 ? 90.0f : 0.0f) + FMath::FRandRange(-6.0f, 6.0f);
-		const float LateralShift = FMath::FRandRange(-300.0f, 300.0f);
-		const float ArchScaleZ = FMath::FRandRange(1.45f, 1.75f);
-		const float ArchScaleY = FMath::FRandRange(1.85f, 2.15f);
-		Slot.PrimaryMesh->SetWorldLocationAndRotation(
-			FVector(SpawnWorldX, LateralShift, BaseAltitudeZ - 750.0f),
-			FRotator(0.0f, ArchYaw, FMath::FRandRange(-3.0f, 3.0f)));
-		Slot.PrimaryMesh->SetWorldScale3D(FVector(1.20f, ArchScaleY, ArchScaleZ));
-		return;
-	}
-
-	// Flank Floating Islands & Futuristic Aerial Beacon Pylons outside |Y| >= 3500cm so dogfight visibility stays 100% clear!
+	// Realistic grounded mountain massifs rising from the sea/valley floor along wide flanks!
 	const float SideSign = (FMath::FRand() >= 0.5f) ? 1.0f : -1.0f;
-	const float FlankY = SideSign * FMath::FRandRange(3500.0f, 11200.0f);
-	const float Scale = (Slot.Kind == 0) ? FMath::FRandRange(1.15f, 2.35f) : FMath::FRandRange(1.05f, 1.65f);
-	Slot.BaseZOffset = (Slot.Kind == 0)
-		? FMath::FRandRange(-1400.0f, 1650.0f)
-		: FMath::FRandRange(-2100.0f, 400.0f);
+	const float FlankY = SideSign * FMath::FRandRange(12800.0f, 26500.0f);
+	const float ScaleXY = FMath::FRandRange(1.65f, 2.85f);
+	const float ScaleZ = FMath::FRandRange(1.25f, 2.15f);
+	Slot.BaseZOffset = kSeaFloorOffsetZ + 180.0f;
 
-	const FRotator Rot(0.0f, (Slot.Kind == 0) ? FMath::FRandRange(0.0f, 360.0f) : (bRotateTerrain90 ? 90.0f : 0.0f), 0.0f);
-	const FVector Pos(SpawnWorldX, FlankY, BaseAltitudeZ + Slot.BaseZOffset);
-
-	Slot.PrimaryMesh->SetWorldLocationAndRotation(Pos, Rot);
-	Slot.PrimaryMesh->SetWorldScale3D(FVector(Scale));
-	if (Slot.SecondaryMesh)
-	{
-		Slot.SecondaryMesh->SetWorldLocationAndRotation(Pos, Rot);
-		Slot.SecondaryMesh->SetWorldScale3D(FVector(Scale));
-	}
-
-	// Show/hide Island vs Pylon visibility cleanly according to current Stage Biome!
-	bool bVisible = true;
-	if (CurrentBiomeIndex == 0 && Slot.Kind == 1) bVisible = false; // Wave 1 pure natural Azure Islands
-	if (CurrentBiomeIndex == 4 && Slot.Kind == 0) bVisible = false; // Boss Storm Fortress emphasizes Pylon Towers
-	Slot.PrimaryMesh->SetVisibility(bVisible);
-	if (Slot.SecondaryMesh) Slot.SecondaryMesh->SetVisibility(bVisible);
+	Slot.PrimaryMesh->SetWorldLocationAndRotation(
+		FVector(SpawnWorldX, FlankY, BaseAltitudeZ + Slot.BaseZOffset),
+		FRotator(0.0f, FMath::FRandRange(0.0f, 360.0f), 0.0f));
+	Slot.PrimaryMesh->SetWorldScale3D(FVector(ScaleXY, ScaleXY, ScaleZ));
+	Slot.PrimaryMesh->SetVisibility(true);
 }
 
 void ATypeceptorSkyScenery::TransitionToWaveBiome(int32 WaveNumber, bool bInstant)
@@ -262,106 +221,80 @@ void ATypeceptorSkyScenery::TransitionToWaveBiome(int32 WaveNumber, bool bInstan
 
 	switch (CurrentBiomeIndex)
 	{
-	case 0: // 1. 碧海浮岛 (Azure Archipelago — Crisp Morning Sea & Lush Floating Islands)
-		TgtTerrainCol   = FLinearColor(0.02f, 0.22f, 0.54f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.01f, 0.06f, 0.14f, 1.0f);
-		TgtTerrainRough = 0.26f;
-		TgtRockCol      = FLinearColor(0.42f, 0.45f, 0.50f, 1.0f);
-		TgtRockMetal    = 0.08f;
-		TgtCapCol       = FLinearColor(0.11f, 0.62f, 0.24f, 1.0f);
-		TgtCapEmis      = FLinearColor(0.0f, 0.04f, 0.01f, 1.0f);
-		TgtCloudCol     = FLinearColor(0.96f, 0.98f, 1.00f, 1.0f);
-		TgtCloudEmis    = FLinearColor(0.24f, 0.32f, 0.42f, 1.0f);
-		TgtRingEmis     = FLinearColor(0.2f, 4.5f, 6.0f, 1.0f);
-		TgtSunCol       = FLinearColor(1.00f, 0.97f, 0.90f, 1.0f);
-		TgtSunRot       = FRotator(-42.0f, -36.0f, 0.0f);
-		TgtSunIntensity = 13.5f;
-		TgtFogCol       = FLinearColor(0.14f, 0.46f, 0.82f, 1.0f);
-		TgtFogDensity   = 0.0035f;
+	case 0: // 1. 东海碧波 (Realistic Deep Pacific Sea + Lush Coastal Granite Islands + Marine Cumulus)
+		TgtTerrainCol   = FLinearColor(0.014f, 0.075f, 0.165f, 1.0f);
+		TgtTerrainEmis  = FLinearColor(0.0f, 0.006f, 0.014f, 1.0f);
+		TgtTerrainRough = 0.14f;
+		TgtRockCol      = FLinearColor(0.065f, 0.098f, 0.082f, 1.0f);
+		GTgtPeakCol     = FLinearColor(0.22f, 0.24f, 0.23f, 1.0f);
+		TgtRockMetal    = 0.03f;
+		TgtCloudCol     = FLinearColor(0.92f, 0.95f, 1.00f, 1.0f);
+		TgtSunCol       = FLinearColor(1.00f, 0.97f, 0.92f, 1.0f);
+		TgtSunRot       = FRotator(-38.0f, -32.0f, 0.0f);
+		TgtSunIntensity = 10.5f;
+		TgtFogCol       = FLinearColor(0.32f, 0.48f, 0.68f, 1.0f);
+		TgtFogDensity   = 0.0036f;
 		break;
 
-	case 1: // 2. 赤红峡谷 (Crimson Mesa Canyon — Towering Sandstone Cliffs & Desert Arches)
-		TgtTerrainCol   = FLinearColor(0.56f, 0.18f, 0.07f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.06f, 0.015f, 0.005f, 1.0f);
-		TgtTerrainRough = 0.86f;
-		TgtRockCol      = FLinearColor(0.48f, 0.14f, 0.06f, 1.0f);
+	case 1: // 2. 昆仑雪岭 (Realistic Glacial River Valley + Dark Kunlun Slate + Crisp Alpine Snow Caps)
+		TgtTerrainCol   = FLinearColor(0.045f, 0.13f, 0.20f, 1.0f);
+		TgtTerrainEmis  = FLinearColor(0.005f, 0.01f, 0.018f, 1.0f);
+		TgtTerrainRough = 0.22f;
+		TgtRockCol      = FLinearColor(0.13f, 0.15f, 0.18f, 1.0f);
+		GTgtPeakCol     = FLinearColor(0.74f, 0.78f, 0.85f, 1.0f);
+		TgtRockMetal    = 0.04f;
+		TgtCloudCol     = FLinearColor(0.94f, 0.97f, 1.00f, 1.0f);
+		TgtSunCol       = FLinearColor(0.96f, 0.98f, 1.00f, 1.0f);
+		TgtSunRot       = FRotator(-32.0f, -54.0f, 0.0f);
+		TgtSunIntensity = 11.2f;
+		TgtFogCol       = FLinearColor(0.48f, 0.60f, 0.75f, 1.0f);
+		TgtFogDensity   = 0.0044f;
+		break;
+
+	case 2: // 3. 大漠落日 (Realistic Northwest Gobi River/Salt Basin & Red-Ochre Sandstone Mountains)
+		TgtTerrainCol   = FLinearColor(0.14f, 0.09f, 0.055f, 1.0f);
+		TgtTerrainEmis  = FLinearColor(0.01f, 0.004f, 0.001f, 1.0f);
+		TgtTerrainRough = 0.36f;
+		TgtRockCol      = FLinearColor(0.19f, 0.105f, 0.062f, 1.0f);
+		GTgtPeakCol     = FLinearColor(0.40f, 0.23f, 0.13f, 1.0f);
+		TgtRockMetal    = 0.03f;
+		TgtCloudCol     = FLinearColor(0.96f, 0.72f, 0.52f, 1.0f);
+		TgtSunCol       = FLinearColor(1.00f, 0.66f, 0.36f, 1.0f);
+		TgtSunRot       = FRotator(-11.5f, -20.0f, 0.0f);
+		TgtSunIntensity = 11.0f;
+		TgtFogCol       = FLinearColor(0.54f, 0.36f, 0.23f, 1.0f);
+		TgtFogDensity   = 0.0048f;
+		break;
+
+	case 3: // 4. 破晓云海 (Realistic Pre-Dawn Sea Strait & Dark Indigo Ridge Silhouettes)
+		TgtTerrainCol   = FLinearColor(0.018f, 0.035f, 0.075f, 1.0f);
+		TgtTerrainEmis  = FLinearColor(0.003f, 0.006f, 0.014f, 1.0f);
+		TgtTerrainRough = 0.18f;
+		TgtRockCol      = FLinearColor(0.045f, 0.065f, 0.105f, 1.0f);
+		GTgtPeakCol     = FLinearColor(0.18f, 0.24f, 0.34f, 1.0f);
 		TgtRockMetal    = 0.05f;
-		TgtCapCol       = FLinearColor(0.86f, 0.48f, 0.16f, 1.0f);
-		TgtCapEmis      = FLinearColor(0.08f, 0.03f, 0.0f, 1.0f);
-		TgtCloudCol     = FLinearColor(1.00f, 0.86f, 0.70f, 1.0f);
-		TgtCloudEmis    = FLinearColor(0.35f, 0.18f, 0.08f, 1.0f);
-		TgtRingEmis     = FLinearColor(8.5f, 3.2f, 0.4f, 1.0f);
-		TgtSunCol       = FLinearColor(1.00f, 0.80f, 0.52f, 1.0f);
-		TgtSunRot       = FRotator(-25.0f, -58.0f, 0.0f);
-		TgtSunIntensity = 14.5f;
-		TgtFogCol       = FLinearColor(0.72f, 0.34f, 0.14f, 1.0f);
-		TgtFogDensity   = 0.0055f;
+		TgtCloudCol     = FLinearColor(0.46f, 0.54f, 0.68f, 1.0f);
+		TgtSunCol       = FLinearColor(0.72f, 0.82f, 1.00f, 1.0f);
+		TgtSunRot       = FRotator(-16.0f, 34.0f, 0.0f);
+		TgtSunIntensity = 6.2f;
+		TgtFogCol       = FLinearColor(0.11f, 0.17f, 0.28f, 1.0f);
+		TgtFogDensity   = 0.0052f;
 		break;
 
-	case 2: // 3. 晚霞天城 (Golden Sunset Citadel — Blazing Crimson-Gold Horizon & Beacon Spires)
-		TgtTerrainCol   = FLinearColor(0.24f, 0.08f, 0.18f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.10f, 0.03f, 0.04f, 1.0f);
-		TgtTerrainRough = 0.34f;
-		TgtRockCol      = FLinearColor(0.28f, 0.24f, 0.32f, 1.0f);
-		TgtRockMetal    = 0.55f;
-		TgtCapCol       = FLinearColor(0.95f, 0.62f, 0.15f, 1.0f);
-		TgtCapEmis      = FLinearColor(0.35f, 0.14f, 0.02f, 1.0f);
-		TgtCloudCol     = FLinearColor(1.00f, 0.55f, 0.36f, 1.0f);
-		TgtCloudEmis    = FLinearColor(0.48f, 0.16f, 0.08f, 1.0f);
-		TgtRingEmis     = FLinearColor(11.0f, 4.8f, 0.6f, 1.0f);
-		TgtSunCol       = FLinearColor(1.00f, 0.45f, 0.16f, 1.0f);
-		TgtSunRot       = FRotator(-9.5f, -15.0f, 0.0f);
-		TgtSunIntensity = 15.0f;
-		TgtFogCol       = FLinearColor(0.65f, 0.20f, 0.26f, 1.0f);
-		TgtFogDensity   = 0.0050f;
-		break;
-
-	case 3: // 4. 极光星夜 (Aurora Cyber Night — Deep Indigo Night, Neon Crystal Islands & Violet Rings)
-		TgtTerrainCol   = FLinearColor(0.02f, 0.05f, 0.13f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.02f, 0.18f, 0.38f, 1.0f);
-		TgtTerrainRough = 0.28f;
-		TgtRockCol      = FLinearColor(0.07f, 0.10f, 0.18f, 1.0f);
-		TgtRockMetal    = 0.78f;
-		TgtCapCol       = FLinearColor(0.08f, 0.88f, 0.96f, 1.0f);
-		TgtCapEmis      = FLinearColor(0.25f, 2.60f, 3.40f, 1.0f);
-		TgtCloudCol     = FLinearColor(0.12f, 0.32f, 0.52f, 1.0f);
-		TgtCloudEmis    = FLinearColor(0.06f, 0.42f, 0.62f, 1.0f);
-		TgtRingEmis     = FLinearColor(4.2f, 0.8f, 12.5f, 1.0f);
-		TgtSunCol       = FLinearColor(0.35f, 0.62f, 1.00f, 1.0f);
-		TgtSunRot       = FRotator(-56.0f, 42.0f, 0.0f);
-		TgtSunIntensity = 3.2f;
-		TgtFogCol       = FLinearColor(0.02f, 0.08f, 0.22f, 1.0f);
-		TgtFogDensity   = 0.0065f;
-		break;
-
-	default: // 5. 雷暴云渊 (Storm Fortress Boss — Obsidian Peaks, Red Radar Pylons & High-Altitude Lightning!)
-		TgtTerrainCol   = FLinearColor(0.06f, 0.07f, 0.09f, 1.0f);
-		TgtTerrainEmis  = FLinearColor(0.08f, 0.01f, 0.01f, 1.0f);
-		TgtTerrainRough = 0.55f;
-		TgtRockCol      = FLinearColor(0.13f, 0.14f, 0.17f, 1.0f);
-		TgtRockMetal    = 0.72f;
-		TgtCapCol       = FLinearColor(0.28f, 0.08f, 0.07f, 1.0f);
-		TgtCapEmis      = FLinearColor(0.65f, 0.08f, 0.04f, 1.0f);
-		TgtCloudCol     = FLinearColor(0.16f, 0.18f, 0.24f, 1.0f);
-		TgtCloudEmis    = FLinearColor(0.04f, 0.06f, 0.10f, 1.0f);
-		TgtRingEmis     = FLinearColor(13.5f, 0.7f, 0.35f, 1.0f);
-		TgtSunCol       = FLinearColor(0.62f, 0.72f, 0.95f, 1.0f);
+	default: // 5. 雷暴锋面 (Realistic Storm-Tossed Ocean, Wet Black Basalt Peaks & Sheet Lightning!)
+		TgtTerrainCol   = FLinearColor(0.018f, 0.032f, 0.048f, 1.0f);
+		TgtTerrainEmis  = FLinearColor(0.0f, 0.004f, 0.008f, 1.0f);
+		TgtTerrainRough = 0.20f;
+		TgtRockCol      = FLinearColor(0.048f, 0.055f, 0.065f, 1.0f);
+		GTgtPeakCol     = FLinearColor(0.13f, 0.15f, 0.18f, 1.0f);
+		TgtRockMetal    = 0.06f;
+		TgtCloudCol     = FLinearColor(0.24f, 0.27f, 0.32f, 1.0f);
+		TgtSunCol       = FLinearColor(0.68f, 0.76f, 0.90f, 1.0f);
 		TgtSunRot       = FRotator(-24.0f, 22.0f, 0.0f);
-		TgtSunIntensity = 4.6f;
-		TgtFogCol       = FLinearColor(0.08f, 0.09f, 0.14f, 1.0f);
-		TgtFogDensity   = 0.0075f;
+		TgtSunIntensity = 5.2f;
+		TgtFogCol       = FLinearColor(0.11f, 0.14f, 0.19f, 1.0f);
+		TgtFogDensity   = 0.0068f;
 		break;
-	}
-
-	// Refresh landmark visibility for the new biome immediately
-	for (FLandmarkSlot& Slot : Landmarks)
-	{
-		if (!Slot.PrimaryMesh || Slot.Kind == 2) continue;
-		bool bVis = true;
-		if (CurrentBiomeIndex == 0 && Slot.Kind == 1) bVis = false;
-		if (CurrentBiomeIndex == 4 && Slot.Kind == 0) bVis = false;
-		Slot.PrimaryMesh->SetVisibility(bVis);
-		if (Slot.SecondaryMesh) Slot.SecondaryMesh->SetVisibility(bVis);
 	}
 
 	if (bInstant)
@@ -370,12 +303,9 @@ void ATypeceptorSkyScenery::TransitionToWaveBiome(int32 WaveNumber, bool bInstan
 		CurTerrainEmis  = TgtTerrainEmis;
 		CurTerrainRough = TgtTerrainRough;
 		CurRockCol      = TgtRockCol;
+		GCurPeakCol     = GTgtPeakCol;
 		CurRockMetal    = TgtRockMetal;
-		CurCapCol       = TgtCapCol;
-		CurCapEmis      = TgtCapEmis;
 		CurCloudCol     = TgtCloudCol;
-		CurCloudEmis    = TgtCloudEmis;
-		CurRingEmis     = TgtRingEmis;
 		CurSunCol       = TgtSunCol;
 		CurSunRot       = TgtSunRot;
 		CurSunIntensity = TgtSunIntensity;
@@ -395,62 +325,54 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	if (!Jet) return;
 	const FVector JetPos = Jet->GetActorLocation();
 
-	// 1. Smoothly morph all 5 dynamic biome materials & sky atmosphere lighting!
-	const float LerpSpd = 1.65f;
+	const float LerpSpd = 1.45f;
 	CurTerrainCol   = FMath::CInterpTo(CurTerrainCol, TgtTerrainCol, Dt, LerpSpd);
 	CurTerrainEmis  = FMath::CInterpTo(CurTerrainEmis, TgtTerrainEmis, Dt, LerpSpd);
 	CurTerrainRough = FMath::FInterpTo(CurTerrainRough, TgtTerrainRough, Dt, LerpSpd);
 	CurRockCol      = FMath::CInterpTo(CurRockCol, TgtRockCol, Dt, LerpSpd);
+	GCurPeakCol     = FMath::CInterpTo(GCurPeakCol, GTgtPeakCol, Dt, LerpSpd);
 	CurRockMetal    = FMath::FInterpTo(CurRockMetal, TgtRockMetal, Dt, LerpSpd);
-	CurCapCol       = FMath::CInterpTo(CurCapCol, TgtCapCol, Dt, LerpSpd);
-	CurCapEmis      = FMath::CInterpTo(CurCapEmis, TgtCapEmis, Dt, LerpSpd);
 	CurCloudCol     = FMath::CInterpTo(CurCloudCol, TgtCloudCol, Dt, LerpSpd);
-	CurCloudEmis    = FMath::CInterpTo(CurCloudEmis, TgtCloudEmis, Dt, LerpSpd);
-	CurRingEmis     = FMath::CInterpTo(CurRingEmis, TgtRingEmis, Dt, LerpSpd);
 	CurSunCol       = FMath::CInterpTo(CurSunCol, TgtSunCol, Dt, LerpSpd);
-	CurSunRot       = FMath::RInterpTo(CurSunRot, TgtSunRot, Dt, 0.9f);
+	CurSunRot       = FMath::RInterpTo(CurSunRot, TgtSunRot, Dt, 0.85f);
 	CurSunIntensity = FMath::FInterpTo(CurSunIntensity, TgtSunIntensity, Dt, LerpSpd);
 	CurFogCol       = FMath::CInterpTo(CurFogCol, TgtFogCol, Dt, LerpSpd);
 	CurFogDensity   = FMath::FInterpTo(CurFogDensity, TgtFogDensity, Dt, LerpSpd);
 
-	// Periodic thunder-storm lightning flash during Storm Fortress Boss stages!
 	if (CurrentBiomeIndex == 4)
 	{
 		StormLightningTimer -= Dt;
 		if (StormLightningTimer <= 0.0f)
 		{
 			StormLightningFlash = 1.0f;
-			StormLightningTimer = FMath::FRandRange(2.8f, 5.6f);
+			StormLightningTimer = FMath::FRandRange(3.2f, 6.4f);
 		}
 	}
 	StormLightningFlash = FMath::FInterpTo(StormLightningFlash, 0.0f, Dt, 9.0f);
 
+	const float SeaSurfaceZ = JetPos.Z + kSeaFloorOffsetZ + 260.0f;
 	if (MidTerrain)
 	{
 		MidTerrain->SetVectorParameterValue(TEXT("BaseColor"), CurTerrainCol);
+		MidTerrain->SetVectorParameterValue(TEXT("RockColor"), CurRockCol);
+		MidTerrain->SetVectorParameterValue(TEXT("PeakColor"), GCurPeakCol);
 		MidTerrain->SetVectorParameterValue(TEXT("EmissiveColor"), CurTerrainEmis);
 		MidTerrain->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
+		MidTerrain->SetScalarParameterValue(TEXT("Metallic"), CurRockMetal);
+		MidTerrain->SetScalarParameterValue(TEXT("SeaLevelZ"), SeaSurfaceZ);
 	}
 	if (MidRockMain)
 	{
-		MidRockMain->SetVectorParameterValue(TEXT("BaseColor"), CurRockCol);
+		MidRockMain->SetVectorParameterValue(TEXT("BaseColor"), CurTerrainCol);
+		MidRockMain->SetVectorParameterValue(TEXT("RockColor"), CurRockCol);
+		MidRockMain->SetVectorParameterValue(TEXT("PeakColor"), GCurPeakCol);
+		MidRockMain->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
 		MidRockMain->SetScalarParameterValue(TEXT("Metallic"), CurRockMetal);
-	}
-	if (MidAccentTop)
-	{
-		MidAccentTop->SetVectorParameterValue(TEXT("BaseColor"), CurCapCol);
-		MidAccentTop->SetVectorParameterValue(TEXT("EmissiveColor"), CurCapEmis);
+		MidRockMain->SetScalarParameterValue(TEXT("SeaLevelZ"), SeaSurfaceZ);
 	}
 	if (MidCloud)
 	{
-		MidCloud->SetVectorParameterValue(TEXT("BaseColor"), CurCloudCol);
-		MidCloud->SetVectorParameterValue(TEXT("EmissiveColor"), CurCloudEmis + FLinearColor(0.55f, 0.72f, 1.0f) * (StormLightningFlash * 1.6f));
-	}
-	if (MidGlowRing)
-	{
-		const float BeaconPulse = 0.85f + 0.30f * FMath::Sin(ElapsedTime * 6.5f);
-		MidGlowRing->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor::White);
-		MidGlowRing->SetVectorParameterValue(TEXT("EmissiveColor"), CurRingEmis * BeaconPulse);
+		MidCloud->SetVectorParameterValue(TEXT("BaseColor"), CurCloudCol + FLinearColor(0.5f, 0.6f, 0.8f) * StormLightningFlash);
 	}
 
 	if (CachedSun.IsValid())
@@ -459,7 +381,7 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		if (UDirectionalLightComponent* DLC = Cast<UDirectionalLightComponent>(CachedSun->GetLightComponent()))
 		{
 			DLC->SetLightColor(CurSunCol);
-			DLC->SetIntensity(CurSunIntensity + StormLightningFlash * 24.0f);
+			DLC->SetIntensity(CurSunIntensity + StormLightningFlash * 18.0f);
 		}
 	}
 	if (CachedFog.IsValid() && CachedFog->GetComponent())
@@ -468,7 +390,7 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		CachedFog->GetComponent()->SetFogDensity(CurFogDensity);
 	}
 
-	// 2. Recycle Seamless Scrolling Terrain/Ocean Corridor Tiles!
+	// Recycle Seamless Scrolling Terrain/Ocean Corridor Tiles
 	for (UStaticMeshComponent* Tile : TerrainTiles)
 	{
 		if (!Tile) continue;
@@ -477,49 +399,29 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		{
 			Loc.X += TerrainTileLengthCm * TerrainTiles.Num();
 		}
-		Loc.Z = JetPos.Z - 4100.0f;
+		Loc.Z = JetPos.Z + kSeaFloorOffsetZ;
 		Tile->SetWorldLocation(Loc);
 	}
 
-	// 3. Recycle 24 3D Cumulus Cloud Clusters rushing past the fighter jet!
+	// Recycle Soft Translucent 3D Cloud Banks
 	for (int32 i = 0; i < CloudClusters.Num(); ++i)
 	{
 		UStaticMeshComponent* Cloud = CloudClusters[i];
 		if (!Cloud) continue;
-		if (Cloud->GetComponentLocation().X < JetPos.X - 3600.0f)
+		if (Cloud->GetComponentLocation().X < JetPos.X - 4200.0f)
 		{
-			RecycleCloudComp(Cloud, JetPos.X + FMath::FRandRange(46000.0f, 58000.0f), JetPos.Z, i);
+			RecycleCloudComp(Cloud, JetPos.X + FMath::FRandRange(58000.0f, 74000.0f), JetPos.Z, i);
 		}
 	}
 
-	// 4. Recycle Flank Floating Islands, Beacon Pylons & Colossal Fly-Through Canyon Arches!
+	// Recycle Grounded Flank Mountain Massifs
 	for (FLandmarkSlot& Slot : Landmarks)
 	{
 		if (!Slot.PrimaryMesh) continue;
-		const FVector CurLoc = Slot.PrimaryMesh->GetComponentLocation();
-
-		if (Slot.Kind == 0 && CurLoc.X >= JetPos.X - 4200.0f)
+		if (Slot.PrimaryMesh->GetComponentLocation().X < JetPos.X - 6500.0f)
 		{
-			// Gentle floating bob on sky islands
-			const float BobZ = JetPos.Z + Slot.BaseZOffset + FMath::Sin(ElapsedTime * 1.3f + Slot.BobPhase) * 95.0f;
-			FVector NewLoc = CurLoc;
-			NewLoc.Z = BobZ;
-			Slot.PrimaryMesh->SetWorldLocation(NewLoc);
-			if (Slot.SecondaryMesh) Slot.SecondaryMesh->SetWorldLocation(NewLoc);
-		}
-
-		if (CurLoc.X < JetPos.X - 4500.0f)
-		{
-			if (Slot.Kind == 2)
-			{
-				NextArchSpawnX = FMath::Max(NextArchSpawnX, JetPos.X + 44000.0f) + FMath::FRandRange(10500.0f, 14500.0f);
-				RecycleLandmarkSlot(Slot, NextArchSpawnX, JetPos.Z);
-			}
-			else
-			{
-				NextLandmarkSpawnX = FMath::Max(NextLandmarkSpawnX, JetPos.X + 48000.0f) + FMath::FRandRange(2600.0f, 3800.0f);
-				RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, JetPos.Z);
-			}
+			NextLandmarkSpawnX = FMath::Max(NextLandmarkSpawnX, JetPos.X + 64000.0f) + FMath::FRandRange(3400.0f, 5200.0f);
+			RecycleLandmarkSlot(Slot, NextLandmarkSpawnX, JetPos.Z);
 		}
 	}
 }

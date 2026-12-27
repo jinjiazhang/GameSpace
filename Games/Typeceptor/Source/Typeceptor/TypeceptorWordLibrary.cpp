@@ -68,8 +68,7 @@ FString FTypeceptorWordLibrary::GetEditableWordListFilePath()
 bool FTypeceptorWordLibrary::IsReservedCodeword(const FString& InWord)
 {
 	const FString Lower = InWord.ToLower();
-	return Lower == TEXT("flare") || Lower == TEXT("focus") || Lower == TEXT("repair") || Lower == TEXT("salvo")
-		|| Lower == TEXT("retry");
+	return Lower == TEXT("flare") || Lower == TEXT("retry");
 }
 
 void FTypeceptorWordLibrary::ReloadExternalWordList()
@@ -226,43 +225,44 @@ const TArray<FTypeceptorUpgradeDef>& FTypeceptorWordLibrary::GetAllUpgrades()
 {
 	static TArray<FTypeceptorUpgradeDef> Catalog;
 	static int32 BuiltVersion = 0;
-	if (BuiltVersion != 4 || Catalog.Num() == 0)
+	if (BuiltVersion != 6 || Catalog.Num() == 0)
 	{
-		BuiltVersion = 4;
+		BuiltVersion = 6;
 		Catalog.Reset();
 
-		const FLinearColor ColBarrage(0.15f, 0.82f, 1.00f, 1.0f);
-		const FLinearColor ColHE(1.00f, 0.42f, 0.14f, 1.0f);
-		const FLinearColor ColDefense(1.00f, 0.72f, 0.12f, 1.0f);
-		const FLinearColor ColOverdrive(0.75f, 0.36f, 1.00f, 1.0f);
+		const FLinearColor ColMissile(0.22f, 0.78f, 0.96f, 1.0f);
+		const FLinearColor ColWarhead(0.96f, 0.48f, 0.16f, 1.0f);
+		const FLinearColor ColAirframe(0.32f, 0.88f, 0.54f, 1.0f);
+		const FLinearColor ColAvionics(0.88f, 0.72f, 0.22f, 1.0f);
 
-		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("双联装追踪弹"), TEXT("【弹幕齐射型】"),
-			TEXT("拼出 5 个字母以上的单词时，自动免费多发射 1 枚追踪导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("蜂巢微型弹舱"), TEXT("【弹幕齐射型】"),
-			TEXT("每连续发射 3 次导弹，第 3 次自动齐射多打 1 枚副弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("全弹发射扩容"), TEXT("【弹幕齐射型】"),
-			TEXT("释放【全齐射】大招时多打 4 枚导弹，且能量消耗减少 15 点！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"), ColBarrage });
+		// Pure Word-Typing Realistic J-20 Military Avionics Upgrades (ZERO auto-kill skipped words!)
+		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("霹雳-15 双脉冲推进"), TEXT("【空空导弹改装】"),
+			TEXT("完整拼出单词发射的霹雳-15 导弹飞行速度与追踪过载提升 65%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColMissile });
+		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("高爆破片战斗部"), TEXT("【空空导弹改装】"),
+			TEXT("导弹命中爆炸产生强冲击波，震慑周围敌机减速停滞 2.5 秒！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColWarhead });
+		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("有源相控阵火控雷达"), TEXT("【歼-20 航电改装】"),
+			TEXT("完整拼写 5 字母以上长单词并发射导弹时，自动微修 10 点机身装甲！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColAvionics });
 
-		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("高爆电磁震荡弹"), TEXT("【重装高爆型】"),
-			TEXT("导弹命中爆炸产生电磁冲击波，把周围敌机定身 2.5 秒！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("同首字母充能"), TEXT("【重装高爆型】"),
-			TEXT("连续击中两个首字母相同的单词，额外奖励 20 点大招能量！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("超音速火箭引擎"), TEXT("【重装高爆型】"),
-			TEXT("我方追踪导弹飞行速度与大角度转弯机动性能提升 75%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("精准连击自修系统"), TEXT("【歼-20 航电改装】"),
+			TEXT("连续准确拼完 3 个单词发射导弹，自动维护恢复 12 点机身装甲！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColAirframe });
+		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("纳米隐身复合蒙皮"), TEXT("【机体结构改装】"),
+			TEXT("歼-20 机身装甲上限增加 35 点，且每过一关自动维护恢复 30 点装甲！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColAirframe });
+		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("翼身融合装甲强化"), TEXT("【机体结构改装】"),
+			TEXT("立即修复 45 点歼-20 机身装甲，并提升机身抗冲击能力！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColAirframe });
 
-		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("机背自动激光炮"), TEXT("【近防装甲型】"),
-			TEXT("每正确敲击 12 个字母，自动发射激光打爆 1 枚来袭导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("重型能量护盾"), TEXT("【近防装甲型】"),
-			TEXT("战机护盾上限增加 30 点，并且每过一关自动回复 30 点护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("热诱弹吸收护盾"), TEXT("【近防装甲型】"),
-			TEXT("释放【热诱弹】时，每拦截 1 枚来袭导弹自动回复 12 点护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("综合电子对抗吊舱"), TEXT("【电子对抗改装】"),
+			TEXT("对敌机实施电子压制，全场敌机与来袭导弹逼近速度减慢 18%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColAvionics });
+		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("光电瞄准系统 EOTS"), TEXT("【歼-20 航电改装】"),
+			TEXT("抗干扰锁定升级，彻底免疫敌方 E-2D 预警机的字母遮挡干扰！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColAvionics });
+		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("电传飞控容错稳定器"), TEXT("【飞控系统改装】"),
+			TEXT("每一关获得 2 次拼错按空格不断连击的飞控保护机会！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColMissile });
 
-		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("加力涡轮充能"), TEXT("【王牌机动型】"),
-			TEXT("每次发射导弹获得的技能能量提升 45%，更快释放强力大招！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("王牌僚机支援"), TEXT("【王牌机动型】"),
-			TEXT("每过 12 秒呼叫僚机进场，免费帮你朗读并击落 1 架敌机！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("连击失误保护罩"), TEXT("【王牌机动型】"),
-			TEXT("每一关额外获得 2 次按错空格不断连击的护航保护机会！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("同首字母火控锁频"), TEXT("【歼-20 航电改装】"),
+			TEXT("连续拼写两个首字母相同的单词命中，得分翻倍并充能 20 点热诱弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColAvionics });
+		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("涡扇-15 加力燃烧室"), TEXT("【动力系统改装】"),
+			TEXT("每次拼完单词发射导弹得分提升 35%，且应急热诱弹充能加快 45%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColWarhead });
+		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("红外热诱干扰扩容"), TEXT("【电子对抗改装】"),
+			TEXT("释放应急【热诱弹】偏转来袭导弹时，同时紧急修复 20 点机身装甲！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColWarhead });
 	}
 	return Catalog;
 }

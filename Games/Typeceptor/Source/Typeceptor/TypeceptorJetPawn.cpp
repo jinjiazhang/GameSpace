@@ -84,34 +84,37 @@ ATypeceptorJetPawn::ATypeceptorJetPawn()
 	AfterburnerLeft->SetupAttachment(JetMesh, TEXT("SOCKET_Afterburner_L"));
 	AfterburnerLeft->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	AfterburnerLeft->SetCastShadow(false);
+	AfterburnerLeft->bDisallowNanite = true;
 	AfterburnerLeft->PrimaryComponentTick.bCanEverTick = false;
 
 	AfterburnerRight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AfterburnerRight"));
 	AfterburnerRight->SetupAttachment(JetMesh, TEXT("SOCKET_Afterburner_R"));
 	AfterburnerRight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	AfterburnerRight->SetCastShadow(false);
+	AfterburnerRight->bDisallowNanite = true;
 	AfterburnerRight->PrimaryComponentTick.bCanEverTick = false;
 
 	ShieldSphere = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldSphere"));
 	ShieldSphere->SetupAttachment(JetMesh);
 	ShieldSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ShieldSphere->SetCastShadow(false);
+	ShieldSphere->bDisallowNanite = true;
 	ShieldSphere->SetRelativeScale3D(FVector(10.5f, 7.8f, 3.2f));
 	ShieldSphere->SetVisibility(false);
 	ShieldSphere->PrimaryComponentTick.bCanEverTick = false;
 
 	ThrusterGlowLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("ThrusterGlowLight"));
 	ThrusterGlowLight->SetupAttachment(JetMesh);
-	ThrusterGlowLight->SetRelativeLocation(FVector(-860.0f, 0.0f, 15.0f));
-	ThrusterGlowLight->SetLightColor(FLinearColor(0.05f, 0.85f, 1.0f));
-	ThrusterGlowLight->SetIntensity(24000.0f);
-	ThrusterGlowLight->SetAttenuationRadius(2200.0f);
+	ThrusterGlowLight->SetRelativeLocation(FVector(-980.0f, 0.0f, 15.0f));
+	ThrusterGlowLight->SetLightColor(FLinearColor(0.55f, 0.72f, 1.0f));
+	ThrusterGlowLight->SetIntensity(18000.0f);
+	ThrusterGlowLight->SetAttenuationRadius(2000.0f);
 	ThrusterGlowLight->SetCastShadows(false);
 
 	ChaseSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseSpringArm"));
 	ChaseSpringArm->SetupAttachment(FlightRoot);
-	ChaseSpringArm->TargetArmLength = 1860.0f;
-	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, 420.0f);
+	ChaseSpringArm->TargetArmLength = 2150.0f;
+	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, 450.0f);
 	ChaseSpringArm->SetRelativeRotation(FRotator(-5.5f, 0.0f, 0.0f));
 	ChaseSpringArm->bDoCollisionTest = false;
 	ChaseSpringArm->bEnableCameraLag = true;
@@ -140,7 +143,7 @@ void ATypeceptorJetPawn::BeginPlay()
 	CruiseSpeed = 19500.0f;
 	const FTypeceptorAssetCache& Assets = FTypeceptorAssetCache::Get();
 
-	if (!JetMesh->GetStaticMesh() && Assets.PlayerJetMesh)
+	if (Assets.PlayerJetMesh)
 	{
 		JetMesh->SetStaticMesh(Assets.PlayerJetMesh);
 	}
@@ -151,13 +154,16 @@ void ATypeceptorJetPawn::BeginPlay()
 		AfterburnerRight->SetStaticMesh(Assets.AfterburnerConeMesh);
 		if (!JetMesh->DoesSocketExist(TEXT("SOCKET_Afterburner_L")))
 		{
-			AfterburnerLeft->SetRelativeLocation(FVector(-815.0f, -68.0f, 3.0f));
-			AfterburnerRight->SetRelativeLocation(FVector(-815.0f, 68.0f, 3.0f));
+			AfterburnerLeft->SetRelativeLocation(FVector(-955.0f, -72.0f, 12.0f));
+			AfterburnerRight->SetRelativeLocation(FVector(-955.0f, 72.0f, 12.0f));
 		}
 		if (Assets.MatAfterburnerCyan)
 		{
-			AfterburnerLeft->SetMaterial(0, Assets.MatAfterburnerCyan);
-			AfterburnerRight->SetMaterial(0, Assets.MatAfterburnerCyan);
+			for (int32 m = 0; m < FMath::Max(1, AfterburnerLeft->GetNumMaterials()); ++m)
+			{
+				AfterburnerLeft->SetMaterial(m, Assets.MatAfterburnerCyan);
+				AfterburnerRight->SetMaterial(m, Assets.MatAfterburnerCyan);
+			}
 		}
 	}
 
@@ -166,7 +172,10 @@ void ATypeceptorJetPawn::BeginPlay()
 		ShieldSphere->SetStaticMesh(Assets.ShieldSphereMesh);
 		if (Assets.MatShieldCyan)
 		{
-			ShieldSphere->SetMaterial(0, Assets.MatShieldCyan);
+			for (int32 m = 0; m < FMath::Max(1, ShieldSphere->GetNumMaterials()); ++m)
+			{
+				ShieldSphere->SetMaterial(m, Assets.MatShieldCyan);
+			}
 		}
 	}
 
@@ -180,10 +189,14 @@ void ATypeceptorJetPawn::BeginPlay()
 		BoomCone->PrimaryComponentTick.bCanEverTick = false;
 		BoomCone->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		BoomCone->SetCastShadow(false);
+		BoomCone->bDisallowNanite = true;
 		BoomCone->SetStaticMesh(Assets.SonicBoomConeMesh);
 		if (Assets.MatShockwave)
 		{
-			BoomCone->SetMaterial(0, Assets.MatShockwave);
+			for (int32 m = 0; m < FMath::Max(1, BoomCone->GetNumMaterials()); ++m)
+			{
+				BoomCone->SetMaterial(m, Assets.MatShockwave);
+			}
 		}
 		BoomCone->SetupAttachment(JetMesh);
 		BoomCone->SetRelativeLocation(FVector(-150.0f, 0.0f, 12.0f));
@@ -200,10 +213,14 @@ void ATypeceptorJetPawn::BeginPlay()
 			Trail->PrimaryComponentTick.bCanEverTick = false;
 			Trail->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Trail->SetCastShadow(false);
+			Trail->bDisallowNanite = true;
 			Trail->SetStaticMesh(Assets.AfterburnerConeMesh);
 			if (Assets.MatShockwave)
 			{
-				Trail->SetMaterial(0, Assets.MatShockwave);
+				for (int32 m = 0; m < FMath::Max(1, Trail->GetNumMaterials()); ++m)
+				{
+					Trail->SetMaterial(m, Assets.MatShockwave);
+				}
 			}
 			if (JetMesh->DoesSocketExist(SocketName))
 			{
@@ -220,8 +237,8 @@ void ATypeceptorJetPawn::BeginPlay()
 			return Trail;
 		};
 
-		State.WingtipTrailLeft = CreateWingtipTrail(TEXT("DynWingtipTrailL"), TEXT("SOCKET_Wingtip_L"), FVector(-390.0f, -595.0f, -10.0f));
-		State.WingtipTrailRight = CreateWingtipTrail(TEXT("DynWingtipTrailR"), TEXT("SOCKET_Wingtip_R"), FVector(-390.0f, 595.0f, -10.0f));
+		State.WingtipTrailLeft = CreateWingtipTrail(TEXT("DynWingtipTrailL"), TEXT("SOCKET_Wingtip_L"), FVector(-540.0f, -642.0f, -4.0f));
+		State.WingtipTrailRight = CreateWingtipTrail(TEXT("DynWingtipTrailR"), TEXT("SOCKET_Wingtip_R"), FVector(-540.0f, 642.0f, -4.0f));
 
 		// 14 Supersonic Cloud-Rush Air Streaks tearing past the camera!
 		for (int32 i = 0; i < kNumSpeedStreaks; ++i)
@@ -230,10 +247,14 @@ void ATypeceptorJetPawn::BeginPlay()
 			Streak->PrimaryComponentTick.bCanEverTick = false;
 			Streak->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Streak->SetCastShadow(false);
+			Streak->bDisallowNanite = true;
 			Streak->SetStaticMesh(Assets.AfterburnerConeMesh);
 			if (Assets.MatShockwave)
 			{
-				Streak->SetMaterial(0, Assets.MatShockwave);
+				for (int32 m = 0; m < FMath::Max(1, Streak->GetNumMaterials()); ++m)
+				{
+					Streak->SetMaterial(m, Assets.MatShockwave);
+				}
 			}
 			Streak->SetupAttachment(FlightRoot);
 			RespawnStreakCoords(State.SpeedStreaks[i], i, true);
@@ -334,19 +355,18 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	JetMesh->SetRelativeLocation(FVector(-RecoilKick * 56.0f, State.CurrentOffsetY, State.CurrentOffsetZ) + ShakeOffset);
 	JetMesh->SetRelativeRotation(FRotator(PitchDeg, YawDeg, RollDeg));
 
-	// Dynamic supersonic twin afterburner plume surge & high-frequency plasma flicker
-	const float Flicker = 0.90f + 0.16f * FMath::Sin(FlightTime * 62.0f);
+	// Realistic WS-15 Twin Mach-Diamond Afterburner Plume Scaling
+	const float Flicker = 0.94f + 0.12f * FMath::Sin(FlightTime * 68.0f);
 	const float HighGThrust = FMath::Clamp(FMath::Abs(RollDeg) / 48.0f, 0.0f, 1.0f);
-	const float PlumeLength = (0.92f + SmoothedIntensity * 1.25f + HighGThrust * 0.42f + RecoilKick * 0.55f) * Flicker;
-	const float PlumeRadius = (0.90f + SmoothedIntensity * 0.30f + RecoilKick * 0.18f) * Flicker;
+	const float PlumeLength = (0.68f + SmoothedIntensity * 0.72f + HighGThrust * 0.25f + RecoilKick * 0.35f) * Flicker;
+	const float PlumeRadius = (0.82f + SmoothedIntensity * 0.18f + RecoilKick * 0.12f) * Flicker;
 	AfterburnerLeft->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
 	AfterburnerRight->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
-	ThrusterGlowLight->SetIntensity((22000.0f + SmoothedIntensity * 34000.0f + RecoilKick * 18000.0f) * Flicker);
+	ThrusterGlowLight->SetIntensity((14000.0f + SmoothedIntensity * 22000.0f + RecoilKick * 14000.0f) * Flicker);
 
-	// High-G Wingtip Condensation Vortex Trails (ignite during sharp banking turns, barrel rolls, or high combo!)
-	const float VortexAlpha = FMath::Max(bInBarrelRoll ? 1.0f : 0.0f,
-		FMath::Max(FMath::GetMappedRangeValueClamped(FVector2D(13.0f, 44.0f), FVector2D(0.0f, 1.0f), FMath::Abs(RollDeg)),
-			SmoothedIntensity * 0.85f));
+	// Realistic High-G Wingtip Condensation Vapor Vortices (only during steep >20-deg turns or rolls!)
+	const float VortexAlpha = FMath::Max(bInBarrelRoll ? 0.85f : 0.0f,
+		FMath::GetMappedRangeValueClamped(FVector2D(20.0f, 48.0f), FVector2D(0.0f, 0.85f), FMath::Abs(RollDeg)));
 	const bool bShowVortex = (VortexAlpha > 0.06f);
 	if (State.WingtipTrailLeft.IsValid() && State.WingtipTrailRight.IsValid())
 	{
@@ -354,7 +374,7 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		State.WingtipTrailRight->SetVisibility(bShowVortex);
 		if (bShowVortex)
 		{
-			const FVector VortexScale(2.6f + VortexAlpha * 3.4f, 0.045f + VortexAlpha * 0.065f, 0.045f + VortexAlpha * 0.065f);
+			const FVector VortexScale(2.2f + VortexAlpha * 2.6f, 0.032f + VortexAlpha * 0.038f, 0.032f + VortexAlpha * 0.038f);
 			State.WingtipTrailLeft->SetRelativeScale3D(VortexScale);
 			State.WingtipTrailRight->SetRelativeScale3D(VortexScale);
 		}
@@ -384,10 +404,10 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		}
 	}
 
-	// Update 14 Supersonic Cloud-Rush Air Streaks streaming past camera!
+	// Update 14 Subtle High-Altitude Cloud-Wisps Air Streaks streaming past camera!
 	const float StreakSpeed = (29500.0f + SmoothedIntensity * 19500.0f + RecoilKick * 8500.0f);
-	const float StreakLenScale = 2.0f + SmoothedIntensity * 2.2f + RecoilKick * 0.9f;
-	const float StreakThick = 0.032f + SmoothedIntensity * 0.024f;
+	const float StreakLenScale = 1.6f + SmoothedIntensity * 1.5f + RecoilKick * 0.6f;
+	const float StreakThick = 0.016f + SmoothedIntensity * 0.012f;
 	for (int32 i = 0; i < kNumSpeedStreaks; ++i)
 	{
 		FSpeedStreakSlot& Slot = State.SpeedStreaks[i];
@@ -415,10 +435,11 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	const float TargetFOV = 69.0f + SmoothedIntensity * 9.5f + HighGThrust * 2.5f + RecoilKick * 3.5f;
 	ChaseCamera->SetFieldOfView(FMath::FInterpTo(ChaseCamera->FieldOfView, TargetFOV, ClampedDt, 6.5f));
 
-	if (ShieldFlashAlpha > 0.0f)
+	// Keep sci-fi energy shield sphere hidden on realistic J-20 airframe!
+	ShieldFlashAlpha = 0.0f;
+	if (ShieldSphere->IsVisible())
 	{
-		ShieldFlashAlpha -= ClampedDt * 2.4f;
-		ShieldSphere->SetVisibility(ShieldFlashAlpha > 0.0f);
+		ShieldSphere->SetVisibility(false);
 	}
 }
 
@@ -474,14 +495,10 @@ void ATypeceptorJetPawn::TriggerBarrelRoll(float DirectionSign)
 void ATypeceptorJetPawn::TriggerDamageImpact()
 {
 	DamageShake = 1.0f;
-	ShieldFlashAlpha = 0.65f;
-	ShieldSphere->SetVisibility(true);
 }
 
 void ATypeceptorJetPawn::TriggerShieldFlash(const FLinearColor& FlashColor)
 {
-	ShieldFlashAlpha = 0.85f;
-	ShieldSphere->SetVisibility(true);
 }
 
 void ATypeceptorJetPawn::UpdateFlightIntensity(int32 CurrentCombo, float CurrentWPM, bool bFocusActive)

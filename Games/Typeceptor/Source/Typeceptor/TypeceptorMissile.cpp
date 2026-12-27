@@ -31,12 +31,14 @@ ATypeceptorExplosionFX::ATypeceptorExplosionFX()
 	FireballCore->SetupAttachment(Root);
 	FireballCore->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FireballCore->SetCastShadow(false);
+	FireballCore->bDisallowNanite = true;
 	FireballCore->PrimaryComponentTick.bCanEverTick = false;
 
 	ShockwaveCone = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShockwaveCone"));
 	ShockwaveCone->SetupAttachment(Root);
 	ShockwaveCone->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ShockwaveCone->SetCastShadow(false);
+	ShockwaveCone->bDisallowNanite = true;
 	ShockwaveCone->PrimaryComponentTick.bCanEverTick = false;
 
 	BlastFlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("BlastFlashLight"));
@@ -52,6 +54,7 @@ ATypeceptorExplosionFX::ATypeceptorExplosionFX()
 		Shard->SetupAttachment(Root);
 		Shard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Shard->SetCastShadow(false);
+		Shard->bDisallowNanite = true;
 		Shard->PrimaryComponentTick.bCanEverTick = false;
 		DebrisShards.Add(Shard);
 	}
@@ -73,7 +76,10 @@ void ATypeceptorExplosionFX::InitializeExplosion(float InScaleMultiplier, const 
 		FireballCore->SetStaticMesh(Assets.ShieldSphereMesh);
 		if (Assets.MatExplosionCore)
 		{
-			FireballCore->SetMaterial(0, Assets.MatExplosionCore);
+			for (int32 m = 0; m < FMath::Max(1, FireballCore->GetNumMaterials()); ++m)
+			{
+				FireballCore->SetMaterial(m, Assets.MatExplosionCore);
+			}
 		}
 	}
 
@@ -83,7 +89,10 @@ void ATypeceptorExplosionFX::InitializeExplosion(float InScaleMultiplier, const 
 		ShockwaveCone->SetRelativeRotation(FRotator(FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(0.f, 360.f), FMath::FRandRange(-25.f, 25.f)));
 		if (Assets.MatShockwave)
 		{
-			ShockwaveCone->SetMaterial(0, Assets.MatShockwave);
+			for (int32 m = 0; m < FMath::Max(1, ShockwaveCone->GetNumMaterials()); ++m)
+			{
+				ShockwaveCone->SetMaterial(m, Assets.MatShockwave);
+			}
 		}
 	}
 
@@ -131,15 +140,15 @@ void ATypeceptorExplosionFX::Tick(float DeltaTime)
 	Age += DeltaTime;
 	const float T = FMath::Clamp(Age / MaxDuration, 0.0f, 1.0f);
 
-	// Fast blinding plasma core expansion -> turbulent collapse
-	const float CoreRadius = (T < 0.18f)
+	// Fast blinding plasma core expansion -> turbulent collapse (clamp >= 0.05f so world matrix is never singular!)
+	const float CoreRadius = FMath::Max(0.05f, (T < 0.18f)
 		? FMath::Lerp(0.5f, 5.4f, T / 0.18f)
-		: FMath::Lerp(5.4f, 0.05f, (T - 0.18f) / 0.82f);
+		: FMath::Lerp(5.4f, 0.08f, (T - 0.18f) / 0.82f));
 	FireballCore->SetRelativeScale3D(FVector(CoreRadius * ScaleMul));
 	FireballCore->SetVisibility(T < 0.68f);
 
 	// Rapidly expanding supersonic Mach shockwave ring
-	const float SwRadius = FMath::Lerp(0.4f, 4.4f, FMath::Sqrt(T)) * ScaleMul;
+	const float SwRadius = FMath::Max(0.05f, FMath::Lerp(0.4f, 4.4f, FMath::Sqrt(T)) * ScaleMul);
 	ShockwaveCone->SetRelativeScale3D(FVector(SwRadius * 0.28f, SwRadius, SwRadius));
 	ShockwaveCone->SetVisibility(T < 0.44f);
 
@@ -152,7 +161,11 @@ void ATypeceptorExplosionFX::Tick(float DeltaTime)
 			DebrisVelocities[i].Z -= 1500.0f * DeltaTime;
 			DebrisShards[i]->AddWorldOffset(DebrisVelocities[i] * DeltaTime);
 			DebrisShards[i]->AddLocalRotation(DebrisSpins[i] * DeltaTime);
-			DebrisShards[i]->SetRelativeScale3D(DebrisShards[i]->GetRelativeScale3D() * (1.0f - DeltaTime * 0.68f));
+			const FVector NewShardScale = DebrisShards[i]->GetRelativeScale3D() * FMath::Max(0.5f, 1.0f - DeltaTime * 0.68f);
+			DebrisShards[i]->SetRelativeScale3D(FVector(
+				FMath::Max(0.05f, NewShardScale.X),
+				FMath::Max(0.05f, NewShardScale.Y),
+				FMath::Max(0.05f, NewShardScale.Z)));
 		}
 	}
 
@@ -173,6 +186,7 @@ ATypeceptorFlareFX::ATypeceptorFlareFX()
 	SetRootComponent(FlareCore);
 	FlareCore->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FlareCore->SetCastShadow(false);
+	FlareCore->bDisallowNanite = true;
 	FlareCore->PrimaryComponentTick.bCanEverTick = false;
 
 	FlareLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FlareLight"));
@@ -205,10 +219,11 @@ void ATypeceptorFlareFX::Tick(float DeltaTime)
 	Velocity.Z -= 1250.0f * DeltaTime;
 	AddActorWorldOffset(Velocity * DeltaTime);
 	const float Fade = FMath::Clamp(1.0f - Age / 1.6f, 0.0f, 1.0f);
-	FlareCore->SetRelativeScale3D(FVector(0.42f * Fade));
+	FlareCore->SetRelativeScale3D(FVector(FMath::Max(0.04f, 0.42f * Fade)));
 	FlareLight->SetIntensity(48000.0f * Fade);
-	if (Age >= 1.6f)
+	if (Age >= 1.55f)
 	{
+		FlareCore->SetVisibility(false);
 		Destroy();
 	}
 }
@@ -229,6 +244,7 @@ ATypeceptorSmokeTrailFX::ATypeceptorSmokeTrailFX()
 		Seg->SetupAttachment(Root);
 		Seg->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Seg->SetCastShadow(false);
+		Seg->bDisallowNanite = true;
 		Seg->PrimaryComponentTick.bCanEverTick = false;
 		Seg->SetVisibility(false);
 		RibbonSegments.Add(Seg);
@@ -239,14 +255,21 @@ void ATypeceptorSmokeTrailFX::InitializeTrail(bool bEnemyRedTint)
 {
 	const FTypeceptorAssetCache& Assets = FTypeceptorAssetCache::Get();
 	UStaticMesh* ConeMesh = Assets.AfterburnerConeMesh;
-	UMaterialInterface* SmokeMat = bEnemyRedTint ? Assets.MatAfterburnerRed : Assets.MatShockwave;
+	// Realistic soft white-grey condensation smoke contrail for all air-to-air missiles!
+	UMaterialInterface* SmokeMat = Assets.MatMissileSmoke ? Assets.MatMissileSmoke : Assets.MatShockwave;
 
 	const int32 ActiveLimit = FMath::Min(kActiveTrailSegments, RibbonSegments.Num());
 	for (int32 i = 0; i < ActiveLimit; ++i)
 	{
 		UStaticMeshComponent* Seg = RibbonSegments[i];
 		if (ConeMesh) Seg->SetStaticMesh(ConeMesh);
-		if (SmokeMat) Seg->SetMaterial(0, SmokeMat);
+		if (SmokeMat)
+		{
+			for (int32 m = 0; m < FMath::Max(1, Seg->GetNumMaterials()); ++m)
+			{
+				Seg->SetMaterial(m, SmokeMat);
+			}
+		}
 	}
 
 	KnotPoints.Reset(ActiveLimit + 2);
@@ -315,10 +338,10 @@ void ATypeceptorSmokeTrailFX::Tick(float DeltaTime)
 		}
 
 		const FRotator Orient = Delta.GetSafeNormal().Rotation();
-		const float AgeFade = FMath::Clamp(1.0f - SegAge / 0.95f, 0.05f, 1.0f);
-		const float BillowWidth = FMath::Lerp(0.45f, 1.45f, 1.0f - AgeFade) * AgeFade;
+		const float AgeFade = FMath::Clamp(1.0f - SegAge / 0.95f, 0.08f, 1.0f);
+		const float BillowWidth = FMath::Max(0.05f, FMath::Lerp(0.45f, 1.45f, 1.0f - AgeFade) * AgeFade);
 		Seg->SetWorldLocationAndRotation(P1, Orient);
-		Seg->SetWorldScale3D(FVector(Len / 355.0f, BillowWidth, BillowWidth));
+		Seg->SetWorldScale3D(FVector(FMath::Max(0.05f, Len / 355.0f), BillowWidth, BillowWidth));
 		if (!Seg->IsVisible()) Seg->SetVisibility(true);
 	}
 }
@@ -340,14 +363,15 @@ ATypeceptorMissile::ATypeceptorMissile()
 	PlumeCone->SetupAttachment(MissileMesh, TEXT("SOCKET_Trail"));
 	PlumeCone->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	PlumeCone->SetCastShadow(false);
+	PlumeCone->bDisallowNanite = true;
 	PlumeCone->SetRelativeScale3D(FVector(1.15f, 0.48f, 0.48f));
 	PlumeCone->PrimaryComponentTick.bCanEverTick = false;
 
 	MotorLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("MotorLight"));
 	MotorLight->SetupAttachment(MissileMesh);
-	MotorLight->SetRelativeLocation(FVector(-180.0f, 0.0f, 0.0f));
-	MotorLight->SetLightColor(FLinearColor(0.20f, 0.92f, 1.0f));
-	MotorLight->SetIntensity(45000.0f);
+	MotorLight->SetRelativeLocation(FVector(-200.0f, 0.0f, 0.0f));
+	MotorLight->SetLightColor(FLinearColor(1.0f, 0.68f, 0.28f));
+	MotorLight->SetIntensity(38000.0f);
 	MotorLight->SetAttenuationRadius(1800.0f);
 	MotorLight->SetCastShadows(false);
 
@@ -372,9 +396,13 @@ void ATypeceptorMissile::LaunchAtTarget(ATypeceptorEnemy* InTarget, float InBase
 	if (Assets.AfterburnerConeMesh)
 	{
 		PlumeCone->SetStaticMesh(Assets.AfterburnerConeMesh);
-		if (Assets.MatAfterburnerCyan)
+		// Realistic solid-propellant bright orange-yellow rocket exhaust flame on PL-15!
+		if (Assets.MatAfterburnerRed)
 		{
-			PlumeCone->SetMaterial(0, Assets.MatAfterburnerCyan);
+			for (int32 m = 0; m < FMath::Max(1, PlumeCone->GetNumMaterials()); ++m)
+			{
+				PlumeCone->SetMaterial(m, Assets.MatAfterburnerRed);
+			}
 		}
 	}
 	if (SmokeTrailNiagara)
@@ -493,7 +521,7 @@ void ATypeceptorMissile::DetonateAt(const FVector& DetonationLoc)
 		else if (HitEnemy->EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 		{
 			BlastScale *= 0.80f;
-			BlastColor = FLinearColor(0.25f, 0.92f, 1.0f);
+			BlastColor = FLinearColor(1.0f, 0.64f, 0.22f);
 		}
 		HitEnemy->ReceiveMissileImpact(DetonationLoc);
 	}

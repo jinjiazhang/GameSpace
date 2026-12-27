@@ -265,27 +265,7 @@ void ATypeceptorGameMode::Tick(float DeltaSeconds)
 			}
 		}
 
-		// Wingman auto-support upgrade (FCSPreReader): fires a free support missile every 12s!
-		const int32 WingmanRank = GetUpgradeRank(ETypeceptorUpgradeId::FCSPreReader);
-		if (WingmanRank > 0 && ActiveEnemies.Num() > 0)
-		{
-			WingmanAssistTimer += DeltaSeconds;
-			const float Interval = FMath::Max(6.0f, 13.0f - WingmanRank * 2.0f);
-			if (WingmanAssistTimer >= Interval)
-			{
-				WingmanAssistTimer = 0.0f;
-				for (ATypeceptorEnemy* E : ActiveEnemies)
-				{
-					if (IsValid(E) && !E->bMissileInbound && !E->bCoreProtectedByParts)
-					{
-						FTypeceptorSpeechEngine::SpeakEnglishWord(this, E->AssignedWord);
-						FireMissileAtEnemy(E, true);
-						ShowBanner(FString::Printf(TEXT("僚机支援命中：%s (%s)"), *E->AssignedWord, *E->ChineseMeaning), FLinearColor(0.35f, 0.92f, 1.0f), 1.6f);
-						break;
-					}
-				}
-			}
-		}
+		// All enemy fighters MUST be shot down by typing complete words! (Zero auto-shooting wingman free kills)
 
 		if (PendingSalvoTargets.Num() > 0)
 		{
@@ -365,22 +345,14 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR InputLetter)
 				}
 			}
 		}
-		static const TPair<FString, ETypeceptorSkillId> SkillWords[] = {
-			{ TEXT("flare"),  ETypeceptorSkillId::Flare },
-			{ TEXT("focus"),  ETypeceptorSkillId::Focus },
-			{ TEXT("repair"), ETypeceptorSkillId::Repair },
-			{ TEXT("salvo"),  ETypeceptorSkillId::Salvo }
-		};
-		for (const auto& Pair : SkillWords)
+		// Only 1 emergency defensive countermeasure ("flare") exists — zero auto-kill props!
+		if (CanActivateSkill(ETypeceptorSkillId::Flare) && FString(TEXT("flare")).StartsWith(CandidateBuffer, ESearchCase::IgnoreCase))
 		{
-			if (CanActivateSkill(Pair.Value) && Pair.Key.StartsWith(CandidateBuffer, ESearchCase::IgnoreCase))
+			bMatchesAnyPrefix = true;
+			if (FString(TEXT("flare")).Equals(CandidateBuffer, ESearchCase::IgnoreCase))
 			{
-				bMatchesAnyPrefix = true;
-				if (Pair.Key.Equals(CandidateBuffer, ESearchCase::IgnoreCase))
-				{
-					bExactTargetLock = true;
-					WordToPronounce = Pair.Key;
-				}
+				bExactTargetLock = true;
+				WordToPronounce = TEXT("flare");
 			}
 		}
 	}
@@ -416,24 +388,6 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR InputLetter)
 		Stat.TotalHits++;
 		TotalCorrectChars++;
 		ConsecutiveCleanKeystrokes++;
-
-		const int32 CiwsRank = GetUpgradeRank(ETypeceptorUpgradeId::LaserCIWS);
-		if (CiwsRank > 0 && GamePhase == ETypeceptorGamePhase::Combat)
-		{
-			const int32 Threshold = FMath::Max(6, 12 - CiwsRank * 2);
-			if (ConsecutiveCleanKeystrokes % Threshold == 0)
-			{
-				for (ATypeceptorEnemy* E : ActiveEnemies)
-				{
-					if (IsValid(E) && !E->bMissileInbound && E->EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
-					{
-						ShowBanner(TEXT("激光近防炮自动击毁来袭导弹！"), FLinearColor(1.0f, 0.78f, 0.15f), 1.4f);
-						FireMissileAtEnemy(E, true);
-						break;
-					}
-				}
-			}
-		}
 
 		if (bExactTargetLock && !bHadExactLockLastKey)
 		{
@@ -564,18 +518,23 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 		MaxComboCount = FMath::Max(MaxComboCount, ComboCount);
 		ConsecutiveCleanLaunches++;
 
-		float EnergyGain = 6.0f + WordLen * 1.6f + FMath::Min(ComboCount * 0.3f, 8.0f);
+		float EnergyGain = 5.0f + WordLen * 1.4f;
 		const int32 OverclockRank = GetUpgradeRank(ETypeceptorUpgradeId::AfterburnerOverclock);
 		if (OverclockRank > 0)
 		{
 			EnergyGain *= (1.0f + 0.45f * OverclockRank);
 		}
 		TacticalEnergy = FMath::Clamp(TacticalEnergy + EnergyGain, 0.0f, 100.0f);
-		Score += WordLen * 100 * (1 + ComboCount / 4);
+
+		int32 WordScore = WordLen * 100 * (1 + ComboCount / 4);
+		if (OverclockRank > 0)
+		{
+			WordScore = FMath::RoundToInt(WordScore * (1.0f + 0.35f * OverclockRank));
+		}
 
 		if (!MatchedEnemy->ChineseMeaning.IsEmpty())
 		{
-			ShowBanner(FString::Printf(TEXT("发射命中！ %s  =  %s"), *MatchedEnemy->AssignedWord, *MatchedEnemy->ChineseMeaning), FLinearColor(0.25f, 1.0f, 0.68f), 1.6f);
+			ShowBanner(FString::Printf(TEXT("霹雳-15 发射！ %s  =  %s"), *MatchedEnemy->AssignedWord, *MatchedEnemy->ChineseMeaning), FLinearColor(0.32f, 0.96f, 0.68f), 1.6f);
 		}
 
 		if (PlayerJet.IsValid() && (MatchedEnemy->EnemyKind == ETypeceptorEnemyKind::IncomingMissile || (ComboCount > 0 && ComboCount % 4 == 0)))
@@ -585,35 +544,26 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 
 		FireMissileAtEnemy(MatchedEnemy, false);
 
+		// Realistic J-20 Avionics Word-Typing Rewards (ZERO free auto-kill missiles; rewards full-word accuracy!)
 		if (GetUpgradeRank(ETypeceptorUpgradeId::InitialResonance) > 0 && FirstChar != 0 && FirstChar == LastLockedInitial)
 		{
+			WordScore *= 2;
 			TacticalEnergy = FMath::Clamp(TacticalEnergy + 20.0f, 0.0f, 100.0f);
-			ShowBanner(FString::Printf(TEXT("首字母 '%c' 共鸣！能量 +20"), FirstChar), FLinearColor(1.0f, 0.72f, 0.15f), 1.5f);
+			ShowBanner(FString::Printf(TEXT("同首字母 '%c' 火控锁频！双倍得分 & 热诱充能 +20"), FirstChar), FLinearColor(1.0f, 0.78f, 0.22f), 1.6f);
 		}
+		Score += WordScore;
 		LastLockedInitial = FirstChar;
 
-		if (GetUpgradeRank(ETypeceptorUpgradeId::TwinPylonLink) > 0 && WordLen >= 5)
+		const int32 AesaRank = GetUpgradeRank(ETypeceptorUpgradeId::TwinPylonLink);
+		if (AesaRank > 0 && WordLen >= 5)
 		{
-			for (ATypeceptorEnemy* BonusTgt : ActiveEnemies)
-			{
-				if (IsValid(BonusTgt) && !BonusTgt->bMissileInbound && !BonusTgt->bCoreProtectedByParts && BonusTgt != MatchedEnemy)
-				{
-					FireMissileAtEnemy(BonusTgt, true);
-					break;
-				}
-			}
+			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 10.0f * AesaRank);
 		}
 
-		if (GetUpgradeRank(ETypeceptorUpgradeId::HiveMicroPod) > 0 && (ConsecutiveCleanLaunches % 3 == 0))
+		const int32 AutoRepairRank = GetUpgradeRank(ETypeceptorUpgradeId::HiveMicroPod);
+		if (AutoRepairRank > 0 && (ConsecutiveCleanLaunches % 3 == 0))
 		{
-			for (ATypeceptorEnemy* HiveTgt : ActiveEnemies)
-			{
-				if (IsValid(HiveTgt) && !HiveTgt->bMissileInbound && !HiveTgt->bCoreProtectedByParts)
-				{
-					FireMissileAtEnemy(HiveTgt, true);
-					break;
-				}
-			}
+			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 12.0f * AutoRepairRank);
 		}
 	}
 	else
@@ -742,56 +692,11 @@ bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& LowerCmd)
 		}
 
 		const int32 SiphonRank = GetUpgradeRank(ETypeceptorUpgradeId::FlareSiphon);
-		if (SiphonRank > 0 && ClearedMissiles > 0)
+		if (SiphonRank > 0)
 		{
-			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + ClearedMissiles * 12.0f * SiphonRank);
+			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 20.0f * SiphonRank);
 		}
-		ShowBanner(FString::Printf(TEXT("热诱弹释放！已清空 %d 枚来袭导弹"), ClearedMissiles), FLinearColor(1.0f, 0.80f, 0.15f), 2.0f);
-		return true;
-	}
-
-	if (LowerCmd == TEXT("focus") && CanActivateSkill(ETypeceptorSkillId::Focus))
-	{
-		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Focus);
-		FocusRemainingSeconds = 7.5f;
-		if (PlayerJet.IsValid())
-		{
-			PlayerJet->TriggerSupersonicBurst(1.65f);
-		}
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.75f, 1.15f);
-		ShowBanner(TEXT("超音速子弹时间开启：全场敌机慢动作 7.5 秒！"), FLinearColor(0.10f, 1.0f, 0.72f), 2.2f);
-		return true;
-	}
-
-	if (LowerCmd == TEXT("repair") && CanActivateSkill(ETypeceptorSkillId::Repair))
-	{
-		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Repair);
-		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 45.0f);
-		if (PlayerJet.IsValid())
-		{
-			PlayerJet->TriggerShieldFlash(FLinearColor(0.15f, 1.0f, 0.45f));
-		}
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.75f, 0.95f);
-		ShowBanner(TEXT("纳米护盾修复完成（+45 护盾）！"), FLinearColor(0.20f, 1.0f, 0.45f), 1.8f);
-		return true;
-	}
-
-	if (LowerCmd == TEXT("salvo") && CanActivateSkill(ETypeceptorSkillId::Salvo))
-	{
-		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Salvo);
-		const int32 MaxTargets = 6 + GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 4;
-		int32 Queued = 0;
-		for (ATypeceptorEnemy* E : ActiveEnemies)
-		{
-			if (Queued >= MaxTargets) break;
-			if (IsValid(E) && !E->bMissileInbound && !E->bCoreProtectedByParts)
-			{
-				E->bMissileInbound = true;
-				PendingSalvoTargets.Add(E);
-				Queued++;
-			}
-		}
-		ShowBanner(FString::Printf(TEXT("全弹齐射！已锁定 %d 个目标！"), Queued), FLinearColor(0.10f, 0.92f, 1.0f), 2.2f);
+		ShowBanner(FString::Printf(TEXT("红外热诱干扰弹释放！已偏转诱爆 %d 枚来袭导弹"), ClearedMissiles), FLinearColor(1.0f, 0.80f, 0.18f), 2.0f);
 		return true;
 	}
 
@@ -800,19 +705,15 @@ bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& LowerCmd)
 
 int32 ATypeceptorGameMode::GetSkillEnergyCost(ETypeceptorSkillId Skill) const
 {
-	switch (Skill)
-	{
-	case ETypeceptorSkillId::Flare:  return 30;
-	case ETypeceptorSkillId::Focus:  return 45;
-	case ETypeceptorSkillId::Repair: return 50;
-	case ETypeceptorSkillId::Salvo:  return FMath::Max(45, 75 - GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 15);
-	}
-	return 50;
+	return 80;
 }
 
 bool ATypeceptorGameMode::CanActivateSkill(ETypeceptorSkillId Skill) const
 {
-	return GamePhase == ETypeceptorGamePhase::Combat && TacticalEnergy >= static_cast<float>(GetSkillEnergyCost(Skill));
+	// Only 1 realistic defensive countermeasure (Flare) exists; all enemy fighters must be defeated by typing complete words!
+	return Skill == ETypeceptorSkillId::Flare
+		&& GamePhase == ETypeceptorGamePhase::Combat
+		&& TacticalEnergy >= static_cast<float>(GetSkillEnergyCost(ETypeceptorSkillId::Flare));
 }
 
 FString ATypeceptorGameMode::GetCurrentBiomeName() const
@@ -1156,8 +1057,12 @@ void ATypeceptorGameMode::ApplyChosenUpgrade(const FTypeceptorUpgradeDef& Chosen
 
 	if (Chosen.Id == ETypeceptorUpgradeId::ReactiveAegis)
 	{
-		MaxPlayerHull += 30.0f;
-		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 30.0f);
+		MaxPlayerHull += 35.0f;
+		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 35.0f);
+	}
+	else if (Chosen.Id == ETypeceptorUpgradeId::SalvoExpansion)
+	{
+		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 45.0f);
 	}
 
 	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.85f, 1.15f);
@@ -1238,6 +1143,11 @@ ETypeceptorLockState ATypeceptorGameMode::EvaluateEnemyLockState(const ATypecept
 
 bool ATypeceptorGameMode::IsEWJammerActive() const
 {
+	// J-20 EOTS Electro-Optical Targeting System upgrade completely counters E-2D radar jamming!
+	if (GetUpgradeRank(ETypeceptorUpgradeId::FCSPreReader) > 0)
+	{
+		return false;
+	}
 	for (const ATypeceptorEnemy* E : ActiveEnemies)
 	{
 		if (IsValid(E) && !E->bMissileInbound && E->EnemyKind == ETypeceptorEnemyKind::EWJammer)

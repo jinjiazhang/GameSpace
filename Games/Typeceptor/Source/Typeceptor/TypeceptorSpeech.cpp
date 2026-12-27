@@ -110,8 +110,14 @@ namespace
 					HRESULT Hr = LocalVoice->Speak(*XmlText, SPF_ASYNC | SPF_IS_XML | SPF_PURGEBEFORESPEAK, nullptr);
 					if (FAILED(Hr))
 					{
-						const FString FallbackXml = FString::Printf(TEXT("<rate speed=\"-1\">%s</rate>"), *NextWord);
-						LocalVoice->Speak(*FallbackXml, SPF_ASYNC | SPF_IS_XML | SPF_PURGEBEFORESPEAK, nullptr);
+						// If Bluetooth/USB audio endpoint changed mid-game (AUDCLNT_E_DEVICE_INVALIDATED), recreate ISpVoice on the new default device!
+						LocalVoice->Release();
+						LocalVoice = nullptr;
+						if (CoCreateFn && SUCCEEDED(CoCreateFn(__uuidof(SpVoice), nullptr, CLSCTX_ALL, __uuidof(ISpVoice), reinterpret_cast<void**>(&LocalVoice))) && LocalVoice)
+						{
+							const FString FallbackXml = FString::Printf(TEXT("<rate speed=\"-1\">%s</rate>"), *NextWord);
+							LocalVoice->Speak(*FallbackXml, SPF_ASYNC | SPF_IS_XML | SPF_PURGEBEFORESPEAK, nullptr);
+						}
 					}
 				}
 			}
