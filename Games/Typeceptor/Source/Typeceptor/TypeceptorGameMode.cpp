@@ -106,8 +106,8 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 	bool bHasSkyLight = false;
 	bool bHasFog = false;
 
-	for (TActorIterator<ASkyAtmosphere> It(World); It; ++It) { bHasSkyAtmo = true; break; }
-	for (TActorIterator<AVolumetricCloud> It(World); It; ++It)
+	if (TActorIterator<ASkyAtmosphere> It(World); It) { bHasSkyAtmo = true; }
+	if (TActorIterator<AVolumetricCloud> It(World); It)
 	{
 		bHasCloud = true;
 		if (UVolumetricCloudComponent* VCC = It->FindComponentByClass<UVolumetricCloudComponent>())
@@ -116,10 +116,9 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 			VCC->SetLayerBottomAltitude(0.45f);
 			VCC->SetLayerHeight(1.17f);
 		}
-		break;
 	}
-	for (TActorIterator<ADirectionalLight> It(World); It; ++It) { SunLightActor = *It; break; }
-	for (TActorIterator<ASkyLight> It(World); It; ++It)
+	if (TActorIterator<ADirectionalLight> It(World); It) { SunLightActor = *It; }
+	if (TActorIterator<ASkyLight> It(World); It)
 	{
 		bHasSkyLight = true;
 		if (It->GetLightComponent())
@@ -127,9 +126,8 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 			It->GetLightComponent()->SetIntensity(2.8f);
 			It->GetLightComponent()->RecaptureSky();
 		}
-		break;
 	}
-	for (TActorIterator<AExponentialHeightFog> It(World); It; ++It) { bHasFog = true; break; }
+	if (TActorIterator<AExponentialHeightFog> It(World); It) { bHasFog = true; }
 
 	if (!bHasSkyAtmo)
 	{

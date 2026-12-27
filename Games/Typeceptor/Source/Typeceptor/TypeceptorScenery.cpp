@@ -79,10 +79,10 @@ void ATypeceptorSkyScenery::BeginPlay()
 	UWorld* World = GetWorld();
 	if (World)
 	{
-		for (TActorIterator<ADirectionalLight> It(World); It; ++It) { CachedSun = *It; break; }
-		for (TActorIterator<ASkyLight> It(World); It; ++It) { CachedSkyLight = *It; break; }
-		for (TActorIterator<AExponentialHeightFog> It(World); It; ++It) { CachedFog = *It; break; }
-		for (TActorIterator<AVolumetricCloud> It(World); It; ++It) { CachedVolCloud = *It; break; }
+		if (TActorIterator<ADirectionalLight> It(World); It) { CachedSun = *It; }
+		if (TActorIterator<ASkyLight> It(World); It) { CachedSkyLight = *It; }
+		if (TActorIterator<AExponentialHeightFog> It(World); It) { CachedFog = *It; }
+		if (TActorIterator<AVolumetricCloud> It(World); It) { CachedVolCloud = *It; }
 	}
 
 	if (Assets.MatEnvDynamicBiome)
