@@ -6,12 +6,18 @@
 class TYPECEPTOR_API FTypeceptorWordLibrary
 {
 public:
-	/** Picks an uppercase pure-alpha (A-Z) word not present in ActiveWords or reserved tactical commands. */
-	static FString PickUniqueWord(ETypeceptorEnemyKind Kind, int32 WaveNumber, const TSet<FString>& ActiveWords, bool bTrimOneLetter = false);
+	/** Reloads Content/WordLists/WordList_Grade3.csv from disk so user edits apply immediately without recompiling! */
+	static void ReloadExternalWordList();
 
-	/** Returns the full catalog of 12 Roguelite avionics upgrades across the 4 build archetypes. */
+	/** Returns absolute file path to the editable CSV word bank. */
+	static FString GetEditableWordListFilePath();
+
+	/** Picks a screen-unique vocabulary entry (natural lowercase + Chinese meaning) scaled smoothly by wave difficulty. */
+	static FTypeceptorWordEntry PickUniqueWordEntry(ETypeceptorEnemyKind Kind, int32 WaveNumber, const TSet<FString>& ActiveLowerWords);
+
+	/** Returns the full catalog of 12 kid-friendly Chinese Roguelite avionics upgrades. */
 	static const TArray<FTypeceptorUpgradeDef>& GetAllUpgrades();
 
-	/** Checks whether a word is reserved by tactical commands or UI prompts. */
-	static bool IsReservedCodeword(const FString& UpperWord);
+	/** Checks whether a word is reserved by tactical commands or UI prompts (case-insensitive). */
+	static bool IsReservedCodeword(const FString& InWord);
 };

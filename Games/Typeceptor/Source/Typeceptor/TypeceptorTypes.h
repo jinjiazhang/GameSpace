@@ -14,9 +14,9 @@ enum class ETypeceptorGamePhase : uint8
 UENUM(BlueprintType)
 enum class ETypeceptorEnemyKind : uint8
 {
-	SwarmDrone       UMETA(DisplayName = "Swarm Drone (3-4 Letters)"),
-	LightInterceptor UMETA(DisplayName = "Light Interceptor (5-7 Letters)"),
-	IncomingMissile  UMETA(DisplayName = "Incoming Missile (2-3 Letters)"),
+	SwarmDrone       UMETA(DisplayName = "Swarm Drone"),
+	LightInterceptor UMETA(DisplayName = "Light Interceptor"),
+	IncomingMissile  UMETA(DisplayName = "Incoming Missile"),
 	HeavyGunship     UMETA(DisplayName = "Heavy Shielded Gunship"),
 	EWJammer         UMETA(DisplayName = "EW Jammer Aircraft"),
 	ArsenalBoss      UMETA(DisplayName = "Arsenal Sky Carrier Boss"),
@@ -35,10 +35,10 @@ enum class ETypeceptorLockState : uint8
 UENUM(BlueprintType)
 enum class ETypeceptorSkillId : uint8
 {
-	Flare  UMETA(DisplayName = "FLARE Countermeasures"),
-	Focus  UMETA(DisplayName = "FOCUS Chrono Overdrive"),
-	Repair UMETA(DisplayName = "REPAIR Nano Shield"),
-	Salvo  UMETA(DisplayName = "SALVO Micro-Missile Barrage")
+	Flare  UMETA(DisplayName = "flare Countermeasures"),
+	Focus  UMETA(DisplayName = "focus Chrono Overdrive"),
+	Repair UMETA(DisplayName = "repair Nano Shield"),
+	Salvo  UMETA(DisplayName = "salvo Micro-Missile Barrage")
 };
 
 UENUM(BlueprintType)
@@ -56,6 +56,25 @@ enum class ETypeceptorUpgradeId : uint8
 	AfterburnerOverclock,
 	FCSPreReader,
 	FaultStabilizer
+};
+
+/** Single vocabulary entry loaded from editable Content/WordLists/WordList_Grade3.csv */
+USTRUCT(BlueprintType)
+struct FTypeceptorWordEntry
+{
+	GENERATED_BODY()
+
+	/** Natural display casing (e.g. "apple", "cat", "banana"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FString Word;
+
+	/** Optional Chinese translation for vocabulary memorization (e.g. "苹果"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FString ChineseMeaning;
+
+	/** Curriculum difficulty tier: 1 = easy 3-4 letters, 2 = Grade-3 core, 3 = Grade-3 longer words. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 DifficultyTier = 1;
 };
 
 USTRUCT(BlueprintType)

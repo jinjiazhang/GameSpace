@@ -101,7 +101,8 @@ void ATypeceptorExplosionFX::InitializeExplosion(float InScaleMultiplier, const 
 
 	if (USoundWave* BoomSfx = LoadObject<USoundWave>(nullptr, TEXT("/Game/Typeceptor/Audio/SFX_ExplosionAirburst.SFX_ExplosionAirburst")))
 	{
-		UGameplayStatics::PlaySound2D(this, BoomSfx, FMath::Clamp(0.75f * ScaleMul, 0.55f, 1.0f), FMath::FRandRange(0.92f, 1.12f));
+		// Keep explosion volume moderate so English word pronunciation remains crystal clear!
+		UGameplayStatics::PlaySound2D(this, BoomSfx, FMath::Clamp(0.46f * ScaleMul, 0.35f, 0.65f), FMath::FRandRange(0.94f, 1.08f));
 	}
 }
 
@@ -466,15 +467,15 @@ void ATypeceptorMissile::DetonateAt(const FVector& DetonationLoc)
 		HitEnemy->ReceiveMissileImpact(DetonationLoc);
 	}
 
-	// HE Frag Warhead shockwave trims 1 letter off nearby active enemies!
+	// HE Shockwave Warhead stuns nearby active enemies for 2.5s (never alters word spelling!)
 	if (bHighExplosive && GetWorld())
 	{
 		for (TActorIterator<ATypeceptorEnemy> It(GetWorld()); It; ++It)
 		{
 			ATypeceptorEnemy* Other = *It;
-			if (Other && Other != LockedTarget.Get() && FVector::DistSquared(Other->GetActorLocation(), DetonationLoc) <= FMath::Square(2400.0f))
+			if (Other && Other != LockedTarget.Get() && FVector::DistSquared(Other->GetActorLocation(), DetonationLoc) <= FMath::Square(2600.0f))
 			{
-				Other->TrimLastLetter();
+				Other->ApplyEmpStun(2.5f);
 			}
 		}
 	}

@@ -8,7 +8,6 @@
 class ATypeceptorJetPawn;
 class ATypeceptorEnemy;
 class ADirectionalLight;
-class USoundWave;
 
 UCLASS()
 class TYPECEPTOR_API ATypeceptorGameMode : public AGameModeBase
@@ -19,13 +18,20 @@ public:
 	ATypeceptorGameMode();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	// --- Pure-Keyboard Fire Control Input API ---
-	void OnAlphaKeyPressed(TCHAR UpperLetter);
+	// --- Keyboard & Mouse Input API ---
+	void OnAlphaKeyPressed(TCHAR InputLetter);
 	void OnBackspacePressed();
 	void OnClearBufferPressed();
 	void OnSpaceLaunchPressed();
+
+	/** Direct mouse-click triggers for HUD buttons, cards & click-to-pronounce word study. */
+	bool TriggerSkillById(ETypeceptorSkillId Skill);
+	void SelectUpgradeByIndex(int32 CardIndex);
+	void TriggerRetrySortie();
+	void PronounceEnemyWord(ATypeceptorEnemy* Enemy);
 
 	// --- Combat Callbacks ---
 	void SpawnEnemyIncomingMissile(const FVector& SpawnWorldPos);
@@ -63,6 +69,7 @@ public:
 	const TMap<TCHAR, FTypeceptorKeyStat>& GetKeyStats() const { return KeyStats; }
 
 	ETypeceptorLockState EvaluateEnemyLockState(const ATypeceptorEnemy* Enemy) const;
+	ATypeceptorEnemy* FindExactLockedEnemy() const;
 
 private:
 	void EnsureSkyEnvironment();
@@ -78,12 +85,11 @@ private:
 		ATypeceptorEnemy* ParentBoss = nullptr,
 		FName AttachSocket = NAME_None);
 
-	TSet<FString> GatherActiveWords() const;
-	ATypeceptorEnemy* FindExactLockedEnemy() const;
+	TSet<FString> GatherActiveLowerWords() const;
 	void FireMissileAtEnemy(ATypeceptorEnemy* TargetEnemy, bool bFreeBonusMissile = false);
-	bool TryExecuteTacticalSkill(const FString& UpperCmd);
-	void PlayUiSound(const TCHAR* SoundAssetPath, float Volume = 0.85f, float Pitch = 1.0f);
-	void ShowBanner(const FString& Text, const FLinearColor& Color, float Duration = 1.8f);
+	bool TryExecuteTacticalSkill(const FString& LowerCmd);
+	void PlayUiSound(const TCHAR* SoundAssetPath, float Volume = 0.70f, float Pitch = 1.0f);
+	void ShowBanner(const FString& Text, const FLinearColor& Color, float Duration = 2.0f);
 
 	UPROPERTY()
 	TWeakObjectPtr<ATypeceptorJetPawn> PlayerJet;
@@ -95,13 +101,13 @@ private:
 	TArray<TObjectPtr<ATypeceptorEnemy>> ActiveEnemies;
 
 	ETypeceptorGamePhase GamePhase = ETypeceptorGamePhase::Combat;
-	FString InputBuffer;
+	FString InputBuffer; // Stored in friendly lowercase!
 	bool bHadExactLockLastKey = false;
 
 	int32 CurrentWave = 0;
-	float PlayerHull = 100.0f;
-	float MaxPlayerHull = 100.0f;
-	float TacticalEnergy = 40.0f; // Start with enough energy to test FLARE right away!
+	float PlayerHull = 120.0f;
+	float MaxPlayerHull = 120.0f;
+	float TacticalEnergy = 40.0f;
 	int32 ComboCount = 0;
 	int32 MaxComboCount = 0;
 	int32 ConsecutiveCleanKeystrokes = 0;
@@ -112,6 +118,7 @@ private:
 	int32 TotalKills = 0;
 	int32 Score = 0;
 	float CombatElapsedSeconds = 0.0f;
+	float WingmanAssistTimer = 0.0f;
 	int32 TotalCorrectChars = 0;
 	int32 TotalTypedChars = 0;
 	float LiveWPM = 0.0f;
@@ -124,7 +131,6 @@ private:
 	FString StatusBannerText;
 	FLinearColor StatusBannerColor = FLinearColor::White;
 
-	// Pending staggered SALVO micro-missiles
 	TArray<TWeakObjectPtr<ATypeceptorEnemy>> PendingSalvoTargets;
 	float SalvoTickAccum = 0.0f;
 

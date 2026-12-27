@@ -1,108 +1,207 @@
 #include "TypeceptorWordLibrary.h"
+#include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
+#include "HAL/PlatformFileManager.h"
 #include "Math/UnrealMathUtility.h"
 
-bool FTypeceptorWordLibrary::IsReservedCodeword(const FString& UpperWord)
+namespace
 {
-	static const TSet<FString> Reserved = {
-		TEXT("FLARE"), TEXT("FOCUS"), TEXT("REPAIR"), TEXT("SALVO"),
-		TEXT("ALPHA"), TEXT("BRAVO"), TEXT("CHARLIE"), TEXT("RETRY")
-	};
-	return Reserved.Contains(UpperWord);
+	TArray<FTypeceptorWordEntry> GTier1Words;
+	TArray<FTypeceptorWordEntry> GTier2Words;
+	TArray<FTypeceptorWordEntry> GTier3Words;
+	bool bGLoadedOnce = false;
+
+	FString ExtractPureAlphaPreservingCase(const FString& Raw)
+	{
+		FString Out;
+		for (TCHAR Ch : Raw.TrimStartAndEnd())
+		{
+			if (Ch >= TEXT('a') && Ch <= TEXT('z'))
+			{
+				Out.AppendChar(Ch);
+			}
+			else if (Ch >= TEXT('A') && Ch <= TEXT('Z'))
+			{
+				Out.AppendChar(Ch);
+			}
+		}
+		return Out;
+	}
+
+	void PopulateBuiltInGrade3Fallback()
+	{
+		GTier1Words = {
+			{ TEXT("cat"),  TEXT("小猫"), 1 }, { TEXT("dog"),  TEXT("小狗"), 1 }, { TEXT("pig"),  TEXT("小猪"), 1 },
+			{ TEXT("bag"),  TEXT("书包"), 1 }, { TEXT("pen"),  TEXT("钢笔"), 1 }, { TEXT("book"), TEXT("书本"), 1 },
+			{ TEXT("red"),  TEXT("红色"), 1 }, { TEXT("blue"), TEXT("蓝色"), 1 }, { TEXT("egg"),  TEXT("鸡蛋"), 1 },
+			{ TEXT("milk"), TEXT("牛奶"), 1 }, { TEXT("cake"), TEXT("蛋糕"), 1 }, { TEXT("fish"), TEXT("鱼"),   1 },
+			{ TEXT("bird"), TEXT("小鸟"), 1 }, { TEXT("duck"), TEXT("鸭子"), 1 }, { TEXT("bear"), TEXT("小熊"), 1 },
+			{ TEXT("hand"), TEXT("手"),   1 }, { TEXT("head"), TEXT("头"),   1 }, { TEXT("face"), TEXT("脸"),   1 },
+			{ TEXT("nose"), TEXT("鼻子"), 1 }, { TEXT("eye"),  TEXT("眼睛"), 1 }, { TEXT("ear"),  TEXT("耳朵"), 1 },
+			{ TEXT("one"),  TEXT("一"),   1 }, { TEXT("two"),  TEXT("二"),   1 }, { TEXT("five"), TEXT("五"),   1 },
+			{ TEXT("ten"),  TEXT("十"),   1 }, { TEXT("sun"),  TEXT("太阳"), 1 }, { TEXT("star"), TEXT("星星"), 1 }
+		};
+		GTier2Words = {
+			{ TEXT("apple"), TEXT("苹果"), 2 }, { TEXT("grape"), TEXT("葡萄"), 2 }, { TEXT("bread"), TEXT("面包"), 2 },
+			{ TEXT("water"), TEXT("水"),   2 }, { TEXT("juice"), TEXT("果汁"), 2 }, { TEXT("green"), TEXT("绿色"), 2 },
+			{ TEXT("black"), TEXT("黑色"), 2 }, { TEXT("white"), TEXT("白色"), 2 }, { TEXT("panda"), TEXT("熊猫"), 2 },
+			{ TEXT("tiger"), TEXT("老虎"), 2 }, { TEXT("ruler"), TEXT("尺子"), 2 }, { TEXT("mouth"), TEXT("嘴巴"), 2 },
+			{ TEXT("three"), TEXT("三"),   2 }, { TEXT("seven"), TEXT("七"),   2 }, { TEXT("eight"), TEXT("八"),   2 },
+			{ TEXT("happy"), TEXT("快乐的"),2 }, { TEXT("plane"), TEXT("飞机"), 2 }, { TEXT("train"), TEXT("火车"), 2 }
+		};
+		GTier3Words = {
+			{ TEXT("banana"),   TEXT("香蕉"), 3 }, { TEXT("orange"),  TEXT("橙子"), 3 }, { TEXT("monkey"),  TEXT("猴子"), 3 },
+			{ TEXT("rabbit"),   TEXT("兔子"), 3 }, { TEXT("elephant"),TEXT("大象"), 3 }, { TEXT("yellow"),  TEXT("黄色"), 3 },
+			{ TEXT("pencil"),   TEXT("铅笔"), 3 }, { TEXT("crayon"),  TEXT("蜡笔"), 3 }, { TEXT("eraser"),  TEXT("橡皮"), 3 },
+			{ TEXT("school"),   TEXT("学校"), 3 }, { TEXT("teacher"), TEXT("老师"), 3 }, { TEXT("friend"),  TEXT("朋友"), 3 },
+			{ TEXT("family"),   TEXT("家庭"), 3 }, { TEXT("sister"),  TEXT("姐妹"), 3 }, { TEXT("brother"), TEXT("兄弟"), 3 }
+		};
+	}
 }
 
-FString FTypeceptorWordLibrary::PickUniqueWord(ETypeceptorEnemyKind Kind, int32 WaveNumber, const TSet<FString>& ActiveWords, bool bTrimOneLetter)
+FString FTypeceptorWordLibrary::GetEditableWordListFilePath()
 {
-	static const TArray<FString> MissileCodes = {
-		TEXT("IR"), TEXT("FOX"), TEXT("HIT"), TEXT("AIM"), TEXT("SAM"), TEXT("HOT"),
-		TEXT("RED"), TEXT("AIR"), TEXT("JAM"), TEXT("GUN"), TEXT("EMP"), TEXT("ARC"),
-		TEXT("HUD"), TEXT("JET"), TEXT("SKY"), TEXT("ACE"), TEXT("WAR"), TEXT("TAG")
-	};
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("WordLists/WordList_Grade3.csv"));
+}
 
-	static const TArray<FString> ShortDroneWords = {
-		TEXT("WING"), TEXT("LOCK"), TEXT("FIRE"), TEXT("BURN"), TEXT("DASH"), TEXT("ROLL"),
-		TEXT("BANK"), TEXT("ZOOM"), TEXT("DIVE"), TEXT("WAVE"), TEXT("APEX"), TEXT("BOLT"),
-		TEXT("CORE"), TEXT("DATA"), TEXT("FLUX"), TEXT("HALO"), TEXT("MACH"), TEXT("NODE"),
-		TEXT("PING"), TEXT("VOID"), TEXT("ZERO"), TEXT("BEAM"), TEXT("CODE"), TEXT("LOOP"),
-		TEXT("MESH"), TEXT("PAWN"), TEXT("TICK"), TEXT("HAWK"), TEXT("GALE"), TEXT("NOVA"),
-		TEXT("STAR"), TEXT("WIND"), TEXT("AERO"), TEXT("BYTE"), TEXT("FAST"), TEXT("GLOW")
-	};
+bool FTypeceptorWordLibrary::IsReservedCodeword(const FString& InWord)
+{
+	const FString Lower = InWord.ToLower();
+	return Lower == TEXT("flare") || Lower == TEXT("focus") || Lower == TEXT("repair") || Lower == TEXT("salvo")
+		|| Lower == TEXT("retry");
+}
 
-	static const TArray<FString> MediumFighterWords = {
-		TEXT("FALCON"), TEXT("RADAR"), TEXT("VECTOR"), TEXT("MISSILE"), TEXT("STEALTH"),
-		TEXT("COCKPIT"), TEXT("TURBINE"), TEXT("CANOPY"), TEXT("SEEKER"), TEXT("AVIONIC"),
-		TEXT("SONIC"), TEXT("STRIKE"), TEXT("TARGET"), TEXT("VIPER"), TEXT("RAPTOR"),
-		TEXT("EAGLE"), TEXT("THRUST"), TEXT("FLIGHT"), TEXT("SORTIE"), TEXT("PYLON"),
-		TEXT("STATIC"), TEXT("STRUCT"), TEXT("VIRTUAL"), TEXT("RENDER"), TEXT("SHADER"),
-		TEXT("ACTOR"), TEXT("POINTER"), TEXT("THREAD"), TEXT("MATRIX"), TEXT("ENGINE"),
-		TEXT("OBJECT"), TEXT("MODULE"), TEXT("HORNET"), TEXT("MIRAGE"), TEXT("CONDOR"),
-		TEXT("VORTEX"), TEXT("PLASMA"), TEXT("ORBIT"), TEXT("ZENITH"), TEXT("METEOR")
-	};
+void FTypeceptorWordLibrary::ReloadExternalWordList()
+{
+	bGLoadedOnce = true;
+	GTier1Words.Reset();
+	GTier2Words.Reset();
+	GTier3Words.Reset();
 
-	static const TArray<FString> JammerWords = {
-		TEXT("CIPHER"), TEXT("JAMMER"), TEXT("SIGNAL"), TEXT("SCRAMBLE"), TEXT("PHANTOM"),
-		TEXT("SPECTRUM"), TEXT("ENCRYPT"), TEXT("QUANTUM"), TEXT("DOPPLER"), TEXT("PARADOX"),
-		TEXT("ANOMALY"), TEXT("ECLIPSE"), TEXT("DECIBEL"), TEXT("STATIC"), TEXT("FIREWALL"),
-		TEXT("PACKET"), TEXT("NOISE"), TEXT("GLITCH")
-	};
-
-	static const TArray<FString> HeavyAndBossWords = {
-		TEXT("SUPERSONIC"), TEXT("AFTERBURNER"), TEXT("INTERCEPTOR"), TEXT("STRATOSPHERE"),
-		TEXT("SHOCKWAVE"), TEXT("OVERDRIVE"), TEXT("TELEMETRY"), TEXT("FIREPOWER"),
-		TEXT("BLUEPRINT"), TEXT("INTERFACE"), TEXT("COMPONENT"), TEXT("SUBSYSTEM"),
-		TEXT("FRAMEWORK"), TEXT("HYPERDRIVE"), TEXT("VANGUARD"), TEXT("FORTRESS"),
-		TEXT("ARSENAL"), TEXT("TITANIUM"), TEXT("AIRSPACE"), TEXT("DOMINION"),
-		TEXT("VELOCITY"), TEXT("ALTITUDE"), TEXT("SQUADRON"), TEXT("CROSSHAIR")
-	};
-
-	const TArray<FString>* Pool = &MediumFighterWords;
-	switch (Kind)
+	const FString FilePath = GetEditableWordListFilePath();
+	TArray<FString> Lines;
+	if (FPlatformFileManager::Get().GetPlatformFile().FileExists(*FilePath) && FFileHelper::LoadFileToStringArray(Lines, *FilePath))
 	{
-	case ETypeceptorEnemyKind::IncomingMissile:
-		Pool = &MissileCodes;
-		break;
-	case ETypeceptorEnemyKind::SwarmDrone:
-		Pool = (WaveNumber >= 6 && FMath::FRand() < 0.25f) ? &MediumFighterWords : &ShortDroneWords;
-		break;
-	case ETypeceptorEnemyKind::LightInterceptor:
-		Pool = (WaveNumber >= 7 && FMath::FRand() < 0.25f) ? &HeavyAndBossWords : &MediumFighterWords;
-		break;
-	case ETypeceptorEnemyKind::EWJammer:
-		Pool = &JammerWords;
-		break;
-	case ETypeceptorEnemyKind::HeavyGunship:
-	case ETypeceptorEnemyKind::ArsenalBoss:
-	case ETypeceptorEnemyKind::BossSubPart:
-		Pool = &HeavyAndBossWords;
-		break;
-	}
+		for (const FString& RawLine : Lines)
+		{
+			FString Trimmed = RawLine.TrimStartAndEnd();
+			if (Trimmed.IsEmpty() || Trimmed.StartsWith(TEXT("#")) || Trimmed.StartsWith(TEXT("//")))
+			{
+				continue;
+			}
 
-	// Shuffle scan for an unused, non-reserved word
-	const int32 Count = Pool->Num();
-	const int32 StartIdx = FMath::RandRange(0, FMath::Max(0, Count - 1));
-	for (int32 Offset = 0; Offset < Count; ++Offset)
-	{
-		FString Candidate = (*Pool)[(StartIdx + Offset) % Count];
-		if (bTrimOneLetter && Candidate.Len() >= 5)
-		{
-			Candidate = Candidate.LeftChop(1);
-		}
-		if (!IsReservedCodeword(Candidate) && !ActiveWords.Contains(Candidate))
-		{
-			return Candidate;
+			// Support comma, Chinese comma, or tab delimiters for easy Notepad/Excel editing!
+			Trimmed.ReplaceInline(TEXT("，"), TEXT(","));
+			Trimmed.ReplaceInline(TEXT("\t"), TEXT(","));
+
+			TArray<FString> Parts;
+			Trimmed.ParseIntoArray(Parts, TEXT(","), false);
+			if (Parts.Num() == 0) continue;
+
+			const FString CleanWord = ExtractPureAlphaPreservingCase(Parts[0]);
+			if (CleanWord.Len() < 2 || IsReservedCodeword(CleanWord))
+			{
+				continue;
+			}
+
+			FTypeceptorWordEntry Entry;
+			Entry.Word = CleanWord;
+			Entry.ChineseMeaning = (Parts.Num() >= 2) ? Parts[1].TrimStartAndEnd() : TEXT("");
+
+			if (Parts.Num() >= 3 && !Parts[2].TrimStartAndEnd().IsEmpty())
+			{
+				Entry.DifficultyTier = FMath::Clamp(FCString::Atoi(*Parts[2].TrimStartAndEnd()), 1, 3);
+			}
+			else
+			{
+				// Auto-classify tier by word length if user only wrote "apple,苹果" or "apple"
+				Entry.DifficultyTier = (CleanWord.Len() <= 4) ? 1 : ((CleanWord.Len() <= 5) ? 2 : 3);
+			}
+
+			if (Entry.DifficultyTier == 1) GTier1Words.Add(Entry);
+			else if (Entry.DifficultyTier == 2) GTier2Words.Add(Entry);
+			else GTier3Words.Add(Entry);
 		}
 	}
 
-	// Fallback: append single pure alpha suffix A..Z to guarantee screen uniqueness
-	const FString Base = (*Pool)[StartIdx];
-	for (TCHAR Suffix = TEXT('A'); Suffix <= TEXT('Z'); ++Suffix)
+	// Ensure every tier has fallback entries even if user edited a tiny 3-word custom list
+	if (GTier1Words.Num() == 0 && GTier2Words.Num() == 0 && GTier3Words.Num() == 0)
 	{
-		FString Fallback = Base + FString::Chr(Suffix);
-		if (!IsReservedCodeword(Fallback) && !ActiveWords.Contains(Fallback))
+		PopulateBuiltInGrade3Fallback();
+	}
+	else
+	{
+		if (GTier1Words.Num() == 0) GTier1Words = (GTier2Words.Num() > 0) ? GTier2Words : GTier3Words;
+		if (GTier2Words.Num() == 0) GTier2Words = (GTier1Words.Num() > 0) ? GTier1Words : GTier3Words;
+		if (GTier3Words.Num() == 0) GTier3Words = (GTier2Words.Num() > 0) ? GTier2Words : GTier1Words;
+	}
+}
+
+FTypeceptorWordEntry FTypeceptorWordLibrary::PickUniqueWordEntry(
+	ETypeceptorEnemyKind Kind,
+	int32 WaveNumber,
+	const TSet<FString>& ActiveLowerWords)
+{
+	if (!bGLoadedOnce)
+	{
+		ReloadExternalWordList();
+	}
+
+	// Smooth, kid-friendly elementary school curriculum progression!
+	// Waves 1-2: 100% Tier 1 (3-4 letter easy words: cat, dog, red, book)
+	// Waves 3-4: Tier 1 + Tier 2 (apple, green, panda, water)
+	// Waves 5-7: Tier 2 + gentle introduction of Tier 3 (banana, monkey, pencil)
+	// Waves 8+:  Full Tier 1/2/3 mix!
+	const TArray<FTypeceptorWordEntry>* PrimaryPool = &GTier1Words;
+
+	if (Kind == ETypeceptorEnemyKind::IncomingMissile)
+	{
+		PrimaryPool = &GTier1Words; // Incoming missiles always use short 3-4 letter words!
+	}
+	else if (WaveNumber <= 2)
+	{
+		PrimaryPool = &GTier1Words;
+	}
+	else if (WaveNumber <= 4)
+	{
+		PrimaryPool = (Kind == ETypeceptorEnemyKind::SwarmDrone || FMath::FRand() < 0.45f) ? &GTier1Words : &GTier2Words;
+	}
+	else if (WaveNumber <= 7)
+	{
+		if (Kind == ETypeceptorEnemyKind::HeavyGunship || Kind == ETypeceptorEnemyKind::ArsenalBoss)
 		{
-			return Fallback;
+			PrimaryPool = &GTier3Words;
+		}
+		else
+		{
+			const float Roll = FMath::FRand();
+			PrimaryPool = (Roll < 0.25f) ? &GTier1Words : ((Roll < 0.75f) ? &GTier2Words : &GTier3Words);
 		}
 	}
-	return TEXT("TARGETX");
+	else
+	{
+		if (Kind == ETypeceptorEnemyKind::SwarmDrone) PrimaryPool = &GTier1Words;
+		else if (Kind == ETypeceptorEnemyKind::LightInterceptor) PrimaryPool = (FMath::FRand() < 0.5f) ? &GTier2Words : &GTier3Words;
+		else PrimaryPool = &GTier3Words;
+	}
+
+	const TArray<const TArray<FTypeceptorWordEntry>*> SearchOrder = { PrimaryPool, &GTier1Words, &GTier2Words, &GTier3Words };
+	for (const TArray<FTypeceptorWordEntry>* Pool : SearchOrder)
+	{
+		if (!Pool || Pool->Num() == 0) continue;
+		const int32 N = Pool->Num();
+		const int32 StartIdx = FMath::RandRange(0, N - 1);
+		for (int32 Offset = 0; Offset < N; ++Offset)
+		{
+			const FTypeceptorWordEntry& Cand = (*Pool)[(StartIdx + Offset) % N];
+			if (!ActiveLowerWords.Contains(Cand.Word.ToLower()))
+			{
+				return Cand;
+			}
+		}
+	}
+
+	return { TEXT("star"), TEXT("星星"), 1 };
 }
 
 const TArray<FTypeceptorUpgradeDef>& FTypeceptorWordLibrary::GetAllUpgrades()
@@ -110,38 +209,38 @@ const TArray<FTypeceptorUpgradeDef>& FTypeceptorWordLibrary::GetAllUpgrades()
 	static TArray<FTypeceptorUpgradeDef> Catalog;
 	if (Catalog.Num() == 0)
 	{
-		const FLinearColor ColBarrage(0.15f, 0.80f, 1.00f, 1.0f);
-		const FLinearColor ColHE(1.00f, 0.35f, 0.12f, 1.0f);
-		const FLinearColor ColDefense(1.00f, 0.68f, 0.10f, 1.0f);
-		const FLinearColor ColOverdrive(0.75f, 0.32f, 1.00f, 1.0f);
+		const FLinearColor ColBarrage(0.15f, 0.82f, 1.00f, 1.0f);
+		const FLinearColor ColHE(1.00f, 0.42f, 0.14f, 1.0f);
+		const FLinearColor ColDefense(1.00f, 0.72f, 0.12f, 1.0f);
+		const FLinearColor ColOverdrive(0.75f, 0.36f, 1.00f, 1.0f);
 
-		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("TWIN PYLON LINK"), TEXT("BARRAGE"),
-			TEXT("7+ letter kills auto-launch a free bonus micro-missile"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("HIVE MICRO-POD"), TEXT("BARRAGE"),
-			TEXT("Every 4th streak launch fires +1 extra homing missile"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("SALVO EXPANSION"), TEXT("BARRAGE"),
-			TEXT("SALVO fires +4 missiles and costs 15 less energy"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("双联装副弹"), TEXT("齐射弹幕"),
+			TEXT("打掉 5 字母以上单词，自动免费多射 1 枚追踪导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("蜂巢微弹舱"), TEXT("齐射弹幕"),
+			TEXT("连续发射 3 次导弹，第 3 次自动多射 1 枚副弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("全弹大扩容"), TEXT("齐射弹幕"),
+			TEXT("salvo 全弹齐射多发射 4 枚导弹，能量消耗减少 15"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"), ColBarrage });
 
-		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("HE FRAG WARHEAD"), TEXT("HIGH EXPLOSIVE"),
-			TEXT("Blast trims 1 letter off nearby enemies within shockwave"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("INITIAL RESONANCE"), TEXT("HIGH EXPLOSIVE"),
-			TEXT("Same-initial consecutive locks stun nearby foes +15 Energy"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("SUPERSONIC BOOSTER"), TEXT("HIGH EXPLOSIVE"),
-			TEXT("Missile velocity +75% and homing agility +80%"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("高爆震荡弹"), TEXT("高爆火力"),
+			TEXT("导弹爆炸冲击波会让周围敌机暂停定身 2.5 秒！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("首字母共鸣"), TEXT("高爆火力"),
+			TEXT("连续打两个首字母相同的单词，额外奖励 +20 能量！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("超音速推进"), TEXT("高爆火力"),
+			TEXT("我方导弹飞行速度与转弯追踪性能提升 75%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
 
-		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("LASER CIWS"), TEXT("CIWS DEFENSE"),
-			TEXT("Every 16 clean keystrokes auto-zaps 1 incoming missile"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("REACTIVE AEGIS"), TEXT("CIWS DEFENSE"),
-			TEXT("+25 Max Hull Shield and restore +25 shield each wave"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("FLARE SIPHON"), TEXT("CIWS DEFENSE"),
-			TEXT("Each missile intercepted by FLARE heals +10 Shield"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("自动激光防空"), TEXT("近防护盾"),
+			TEXT("每正确敲击 12 个字母，机背激光自动打爆 1 枚来袭导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("强化能量护盾"), TEXT("近防护盾"),
+			TEXT("战机最大护盾 +30，并且每一关开始自动回复 +30 护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("热诱护盾充能"), TEXT("近防护盾"),
+			TEXT("释放 flare 热诱弹时，每拦截一枚导弹回复 +12 护盾"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColDefense });
 
-		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("AFTERBURNER OVERCLOCK"), TEXT("OVERDRIVE"),
-			TEXT("Tactical Skill energy gain +40% on every hit"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("FCS PRE-READER"), TEXT("OVERDRIVE"),
-			TEXT("35% chance new enemies spawn with 1 fewer letter"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("FAULT STABILIZER"), TEXT("OVERDRIVE"),
-			TEXT("+1 Combo Guard per wave when pressing Space on mismatch"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("能量加速充能"), TEXT("极速过载"),
+			TEXT("每次发射导弹获得的技能大招能量提升 +45%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("僚机火力支援"), TEXT("极速过载"),
+			TEXT("每过 12 秒僚机自动帮你发射 1 枚导弹支援！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("连击保护罩"), TEXT("极速过载"),
+			TEXT("每关增加 +2 次按错空格不断连击的保护机会！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
 	}
 	return Catalog;
 }

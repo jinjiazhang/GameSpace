@@ -1,18 +1,32 @@
 #include "TypeceptorPlayerController.h"
 #include "TypeceptorGameMode.h"
+#include "TypeceptorHUD.h"
 #include "InputCoreTypes.h"
 #include "Components/InputComponent.h"
+#include "Framework/Application/SlateApplication.h"
 
 ATypeceptorPlayerController::ATypeceptorPlayerController()
 {
-	bShowMouseCursor = false;
+	// Keep mouse cursor visible & free at all times so UE Editor toolbar buttons AND in-game HUD buttons can be clicked freely!
+	bShowMouseCursor = true;
+	bEnableClickEvents = true;
+	bEnableMouseOverEvents = true;
+	DefaultMouseCursor = EMouseCursor::Default;
 }
 
 void ATypeceptorPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
-	FInputModeGameOnly GameInputMode;
-	SetInputMode(GameInputMode);
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	SetInputMode(InputMode);
+
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().SetAllUserFocusToGameViewport();
+	}
 }
 
 void ATypeceptorPlayerController::SetupInputComponent()
@@ -20,7 +34,6 @@ void ATypeceptorPlayerController::SetupInputComponent()
 	Super::SetupInputComponent();
 	if (!InputComponent) return;
 
-	// Bind all 26 English letters A..Z directly (case-insensitive regardless of Shift/CapsLock!)
 	static const FKey AlphaKeys[26] = {
 		EKeys::A, EKeys::B, EKeys::C, EKeys::D, EKeys::E, EKeys::F, EKeys::G,
 		EKeys::H, EKeys::I, EKeys::J, EKeys::K, EKeys::L, EKeys::M, EKeys::N,
@@ -40,14 +53,15 @@ void ATypeceptorPlayerController::SetupInputComponent()
 		InputComponent->KeyBindings.Add(MoveTemp(KeyBinding));
 	}
 
-	// SpaceBar -> Fox-2 Missile Launch / Confirm Command
 	InputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &ATypeceptorPlayerController::HandleSpaceKey);
-
-	// BackSpace -> Delete last typed character
 	InputComponent->BindKey(EKeys::BackSpace, IE_Pressed, this, &ATypeceptorPlayerController::HandleBackspaceKey);
-
-	// Tab -> Fast clear entire input buffer
 	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATypeceptorPlayerController::HandleClearKey);
+
+	// Left Mouse Click routes to HUD interactive buttons while keeping cursor unlocked and returning focus to game viewport!
+	FInputKeyBinding ClickBinding(FInputChord(EKeys::LeftMouseButton), IE_Pressed);
+	ClickBinding.bConsumeInput = false;
+	ClickBinding.KeyDelegate.GetDelegateForManualSet().BindUObject(this, &ATypeceptorPlayerController::HandleLeftMouseClick);
+	InputComponent->KeyBindings.Add(MoveTemp(ClickBinding));
 }
 
 void ATypeceptorPlayerController::HandleLetterKey(FKey PressedKey)
@@ -95,5 +109,23 @@ void ATypeceptorPlayerController::HandleClearKey()
 		{
 			GM->OnClearBufferPressed();
 		}
+	}
+}
+
+void ATypeceptorPlayerController::HandleLeftMouseClick()
+{
+	float MouseX = 0.0f;
+	float MouseY = 0.0f;
+	if (GetMousePosition(MouseX, MouseY))
+	{
+		if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
+		{
+			TypeHUD->HandleMouseClick(FVector2D(MouseX, MouseY));
+		}
+	}
+
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().SetAllUserFocusToGameViewport();
 	}
 }

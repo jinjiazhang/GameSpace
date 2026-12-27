@@ -45,16 +45,16 @@ ATypeceptorJetPawn::ATypeceptorJetPawn()
 
 	ChaseSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseSpringArm"));
 	ChaseSpringArm->SetupAttachment(FlightRoot);
-	ChaseSpringArm->TargetArmLength = 2150.0f;
-	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, 540.0f);
-	ChaseSpringArm->SetRelativeRotation(FRotator(-8.5f, 0.0f, 0.0f));
+	ChaseSpringArm->TargetArmLength = 1900.0f;
+	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, 430.0f);
+	ChaseSpringArm->SetRelativeRotation(FRotator(-5.5f, 0.0f, 0.0f));
 	ChaseSpringArm->bDoCollisionTest = false;
 	ChaseSpringArm->bEnableCameraLag = true;
 	ChaseSpringArm->CameraLagSpeed = 8.0f;
 
 	ChaseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ChaseCamera"));
 	ChaseCamera->SetupAttachment(ChaseSpringArm, USpringArmComponent::SocketName);
-	ChaseCamera->FieldOfView = 82.0f;
+	ChaseCamera->FieldOfView = 66.0f;
 }
 
 void ATypeceptorJetPawn::BeginPlay()
@@ -151,8 +151,8 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	AfterburnerRight->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
 	ThrusterGlowLight->SetIntensity((16000.0f + SmoothedIntensity * 26000.0f) * Flicker);
 
-	// Dynamic Chase Camera FOV impulse
-	ChaseCamera->SetFieldOfView(FMath::FInterpTo(ChaseCamera->FieldOfView, 82.0f + SmoothedIntensity * 10.0f + RecoilKick * 2.5f, DeltaTime, 5.0f));
+	// Dynamic Chase Camera FOV impulse (telephoto 66 deg base keeps forward enemy aircraft large and clear!)
+	ChaseCamera->SetFieldOfView(FMath::FInterpTo(ChaseCamera->FieldOfView, 66.0f + SmoothedIntensity * 7.0f + RecoilKick * 2.0f, DeltaTime, 5.0f));
 
 	if (ShieldFlashAlpha > 0.0f)
 	{

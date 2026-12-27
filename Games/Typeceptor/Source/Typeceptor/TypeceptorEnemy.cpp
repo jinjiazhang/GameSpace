@@ -44,7 +44,7 @@ void ATypeceptorEnemy::BeginPlay()
 void ATypeceptorEnemy::InitializeEnemy(
 	ATypeceptorGameMode* InGameMode,
 	ETypeceptorEnemyKind InKind,
-	const FString& InWord,
+	const FTypeceptorWordEntry& InWordEntry,
 	const FVector& InFormationOffset,
 	int32 InWaveNumber,
 	ATypeceptorEnemy* InParentBoss,
@@ -52,7 +52,8 @@ void ATypeceptorEnemy::InitializeEnemy(
 {
 	OwnerGameMode = InGameMode;
 	EnemyKind = InKind;
-	AssignedWord = InWord.ToUpper();
+	AssignedWord = InWordEntry.Word;
+	ChineseMeaning = InWordEntry.ChineseMeaning;
 	FormationOffset = InFormationOffset;
 	SpawnWave = static_cast<float>(InWaveNumber);
 	ParentBoss = InParentBoss;
@@ -65,41 +66,50 @@ void ATypeceptorEnemy::InitializeEnemy(
 	{
 	case ETypeceptorEnemyKind::SwarmDrone:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_SwarmDrone.SM_Enemy_SwarmDrone");
-		CloseDuration = FMath::Max(7.5f, 13.5f - InWaveNumber * 0.35f);
+		EnemyMesh->SetRelativeScale3D(FVector(2.05f));
+		// Kid-friendly gentle approach duration (26s in early waves, never faster than 14s!)
+		CloseDuration = FMath::Max(14.0f, 28.0f - InWaveNumber * 0.9f);
 		break;
 
 	case ETypeceptorEnemyKind::LightInterceptor:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_Interceptor.SM_Enemy_Interceptor");
-		AttackCooldown = FMath::Max(5.2f, 9.5f - InWaveNumber * 0.30f);
-		AttackTimer = FMath::FRandRange(1.0f, AttackCooldown * 0.55f);
+		EnemyMesh->SetRelativeScale3D(FVector(1.50f));
+		// Calm missile fire interval for elementary school pacing (starts shooting only from Wave 4+!)
+		AttackCooldown = FMath::Max(11.0f, 20.0f - InWaveNumber * 0.65f);
+		AttackTimer = FMath::FRandRange(0.0f, AttackCooldown * 0.35f);
 		break;
 
 	case ETypeceptorEnemyKind::IncomingMissile:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Missile_FoxTwo.SM_Missile_FoxTwo");
-		EnemyMesh->SetRelativeScale3D(FVector(1.45f));
-		CloseDuration = FMath::Max(4.4f, 6.8f - InWaveNumber * 0.14f);
+		EnemyMesh->SetRelativeScale3D(FVector(2.00f));
+		// Plenty of time (11~14 seconds) for a 3rd-grader to spot, read, and type the 3-letter word!
+		CloseDuration = FMath::Max(9.5f, 14.5f - InWaveNumber * 0.30f);
 		break;
 
 	case ETypeceptorEnemyKind::HeavyGunship:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_HeavyGunship.SM_Enemy_HeavyGunship");
+		EnemyMesh->SetRelativeScale3D(FVector(1.50f));
 		RemainingStages = 2;
-		AttackCooldown = FMath::Max(6.0f, 10.5f - InWaveNumber * 0.25f);
-		AttackTimer = AttackCooldown * 0.45f;
+		AttackCooldown = FMath::Max(12.5f, 19.0f - InWaveNumber * 0.50f);
+		AttackTimer = AttackCooldown * 0.30f;
 		break;
 
 	case ETypeceptorEnemyKind::EWJammer:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_EWJammer.SM_Enemy_EWJammer");
-		AttackCooldown = 8.0f;
+		EnemyMesh->SetRelativeScale3D(FVector(1.58f));
+		AttackCooldown = 14.0f;
 		break;
 
 	case ETypeceptorEnemyKind::ArsenalBoss:
 		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Boss_ArsenalHull.SM_Boss_ArsenalHull");
-		RemainingStages = 3;
+		EnemyMesh->SetRelativeScale3D(FVector(1.25f));
+		RemainingStages = 2;
 		bCoreProtectedByParts = true;
-		AttackCooldown = 6.2f;
+		AttackCooldown = 15.0f;
 		break;
 
 	case ETypeceptorEnemyKind::BossSubPart:
+		EnemyMesh->SetRelativeScale3D(FVector(1.05f));
 		if (InAttachSocket.ToString().Contains(TEXT("Radar")))
 		{
 			MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_BossPart_RadarTower.SM_BossPart_RadarTower");
@@ -256,48 +266,47 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 
 		if (ApproachProgress >= 1.0f && !bMissileInbound)
 		{
-			GM->HandleEnemyReachedPlayer(this, 18.0f);
+			GM->HandleEnemyReachedPlayer(this, 10.0f);
 		}
 		return;
 	}
 
 	if (EnemyKind == ETypeceptorEnemyKind::SwarmDrone)
 	{
-		ApproachProgress += ScaledDt / FMath::Max(3.0f, CloseDuration);
-		const float SwirlY = FMath::Sin(LifeTime * 2.6f + PhaseSeed) * 320.0f * (1.0f - ApproachProgress * 0.6f);
-		const float SwirlZ = FMath::Cos(LifeTime * 2.1f + PhaseSeed) * 160.0f * (1.0f - ApproachProgress * 0.6f);
-		const FVector TargetWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(220.0f, 0.0f, 40.0f), FMath::Clamp(ApproachProgress, 0.0f, 1.0f))
+		ApproachProgress += ScaledDt / FMath::Max(8.0f, CloseDuration);
+		const float SwirlY = FMath::Sin(LifeTime * 1.4f + PhaseSeed) * 220.0f * (1.0f - ApproachProgress * 0.6f);
+		const float SwirlZ = FMath::Cos(LifeTime * 1.1f + PhaseSeed) * 110.0f * (1.0f - ApproachProgress * 0.6f);
+		const FVector TargetWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(260.0f, 0.0f, 50.0f), FMath::Clamp(ApproachProgress, 0.0f, 1.0f))
 			+ FVector(0.0f, SwirlY, SwirlZ);
 
-		// Drones fly facing player (-X) as an oncoming swarm!
 		const FVector MoveDir = (JetPos - TargetWorld).GetSafeNormal();
 		FRotator DroneRot = MoveDir.Rotation();
-		DroneRot.Roll = FMath::Cos(LifeTime * 2.6f + PhaseSeed) * 28.0f;
+		DroneRot.Roll = FMath::Cos(LifeTime * 1.4f + PhaseSeed) * 18.0f;
 		SetActorLocationAndRotation(TargetWorld, DroneRot);
 
 		if (ApproachProgress >= 1.0f && !bMissileInbound)
 		{
-			GM->HandleEnemyReachedPlayer(this, 12.0f);
+			GM->HandleEnemyReachedPlayer(this, 8.0f);
 		}
 		return;
 	}
 
-	// Dogfight formation aircraft (LightInterceptor, HeavyGunship, EWJammer, ArsenalBoss) fly ahead along +X weaving cinematically!
-	const float AmpY = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 480.0f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 420.0f : 720.0f);
-	const float AmpZ = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 140.0f : 240.0f;
-	const float Freq = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 0.35f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 0.55f : 0.95f);
+	// Dogfight formation aircraft fly calmly ahead along +X with gentle motion so young learners can read words comfortably!
+	const float AmpY = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 180.0f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 150.0f : 210.0f);
+	const float AmpZ = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 65.0f : 80.0f;
+	const float Freq = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 0.28f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 0.40f : 0.55f);
 
 	const float OffsetY = FMath::Sin(LifeTime * Freq + PhaseSeed) * AmpY;
 	const float OffsetZ = FMath::Cos(LifeTime * Freq * 0.8f + PhaseSeed) * AmpZ;
-	const float OffsetX = FMath::Sin(LifeTime * Freq * 0.5f + PhaseSeed) * 320.0f;
+	const float OffsetX = FMath::Sin(LifeTime * Freq * 0.5f + PhaseSeed) * 110.0f;
 
 	const FVector DesiredPos = JetPos + FormationOffset + FVector(OffsetX, OffsetY, OffsetZ);
-	const float BankRoll = FMath::Cos(LifeTime * Freq + PhaseSeed) * ((EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 9.0f : 26.0f);
-	const float PitchAngle = -FMath::Sin(LifeTime * Freq * 0.8f + PhaseSeed) * 5.0f;
+	const float BankRoll = FMath::Cos(LifeTime * Freq + PhaseSeed) * ((EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 6.0f : 15.0f);
+	const float PitchAngle = -FMath::Sin(LifeTime * Freq * 0.8f + PhaseSeed) * 3.5f;
 	SetActorLocationAndRotation(DesiredPos, FRotator(PitchAngle, 0.0f, BankRoll));
 
-	// Periodic enemy missile launch toward player!
-	if (!bMissileInbound && (EnemyKind == ETypeceptorEnemyKind::LightInterceptor || EnemyKind == ETypeceptorEnemyKind::HeavyGunship || EnemyKind == ETypeceptorEnemyKind::ArsenalBoss))
+	// Waves 1-3 are completely missile-free warm-up stages! Enemy missiles only start gently from Wave 4+!
+	if (!bMissileInbound && SpawnWave >= 4.0f && (EnemyKind == ETypeceptorEnemyKind::LightInterceptor || EnemyKind == ETypeceptorEnemyKind::HeavyGunship || EnemyKind == ETypeceptorEnemyKind::ArsenalBoss))
 	{
 		AttackTimer += ScaledDt;
 		if (AttackTimer >= AttackCooldown)

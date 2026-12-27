@@ -5,6 +5,7 @@
 #include "TypeceptorEnemy.h"
 #include "TypeceptorMissile.h"
 #include "TypeceptorWordLibrary.h"
+#include "TypeceptorSpeech.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -29,6 +30,10 @@ void ATypeceptorGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Reload editable Content/WordLists/WordList_Grade3.csv every time PIE/Game starts!
+	FTypeceptorWordLibrary::ReloadExternalWordList();
+	FTypeceptorSpeechEngine::Initialize();
+
 	for (TCHAR C = TEXT('A'); C <= TEXT('Z'); ++C)
 	{
 		KeyStats.FindOrAdd(C);
@@ -50,12 +55,17 @@ void ATypeceptorGameMode::BeginPlay()
 	}
 	else if (PlayerJet.IsValid() && PlayerJet->GetActorLocation().Z < 50000.0f)
 	{
-		// Place fighter jet high above/inside UE5's default VolumetricCloud layer (~1.8 km altitude = 180,000 cm!)
 		PlayerJet->SetActorLocation(FVector(0.0f, 0.0f, 180000.0f));
 	}
 
 	LastKeyTimestamp = FPlatformTime::Seconds();
 	StartNextWave();
+}
+
+void ATypeceptorGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	FTypeceptorSpeechEngine::Shutdown();
+	Super::EndPlay(EndPlayReason);
 }
 
 void ATypeceptorGameMode::EnsureSkyEnvironment()
@@ -71,7 +81,16 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 	for (TActorIterator<ASkyAtmosphere> It(World); It; ++It) { bHasSkyAtmo = true; break; }
 	for (TActorIterator<AVolumetricCloud> It(World); It; ++It) { bHasCloud = true; break; }
 	for (TActorIterator<ADirectionalLight> It(World); It; ++It) { SunLightActor = *It; break; }
-	for (TActorIterator<ASkyLight> It(World); It; ++It) { bHasSkyLight = true; break; }
+	for (TActorIterator<ASkyLight> It(World); It; ++It)
+	{
+		bHasSkyLight = true;
+		if (It->GetLightComponent())
+		{
+			It->GetLightComponent()->SetIntensity(2.8f);
+			It->GetLightComponent()->RecaptureSky();
+		}
+		break;
+	}
 	for (TActorIterator<AExponentialHeightFog> It(World); It; ++It) { bHasFog = true; break; }
 
 	if (!bHasSkyAtmo)
@@ -82,18 +101,27 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 	{
 		World->SpawnActor<AVolumetricCloud>(AVolumetricCloud::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
 	}
-	if (!SunLightActor.IsValid())
+	if (SunLightActor.IsValid())
 	{
-		ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FVector::ZeroVector, FRotator(-24.0f, -38.0f, 0.0f));
+		SunLightActor->SetActorRotation(FRotator(-38.0f, -42.0f, 0.0f));
+		if (UDirectionalLightComponent* DLC = Cast<UDirectionalLightComponent>(SunLightActor->GetLightComponent()))
+		{
+			DLC->SetMobility(EComponentMobility::Movable);
+			DLC->SetAtmosphereSunLight(true);
+			DLC->SetIntensity(13.5f);
+		}
+	}
+	else
+	{
+		ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FVector::ZeroVector, FRotator(-38.0f, -42.0f, 0.0f));
 		if (Sun && Sun->GetLightComponent())
 		{
-			UDirectionalLightComponent* DLC = Cast<UDirectionalLightComponent>(Sun->GetLightComponent());
-			if (DLC)
+			if (UDirectionalLightComponent* DLC = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
 			{
 				DLC->SetMobility(EComponentMobility::Movable);
 				DLC->SetAtmosphereSunLight(true);
-				DLC->SetIntensity(11.0f);
-				DLC->SetLightColor(FLinearColor(1.0f, 0.94f, 0.86f));
+				DLC->SetIntensity(13.5f);
+				DLC->SetLightColor(FLinearColor(1.0f, 0.96f, 0.90f));
 			}
 		}
 		SunLightActor = Sun;
@@ -105,7 +133,7 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 		{
 			Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
 			Sky->GetLightComponent()->bRealTimeCapture = true;
-			Sky->GetLightComponent()->SetIntensity(1.35f);
+			Sky->GetLightComponent()->SetIntensity(2.6f);
 			Sky->GetLightComponent()->RecaptureSky();
 		}
 	}
@@ -114,7 +142,7 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 		AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
 		if (Fog && Fog->GetComponent())
 		{
-			Fog->GetComponent()->SetFogDensity(0.004f);
+			Fog->GetComponent()->SetFogDensity(0.003f);
 			Fog->GetComponent()->SetVolumetricFog(false);
 		}
 	}
@@ -123,17 +151,15 @@ void ATypeceptorGameMode::EnsureSkyEnvironment()
 void ATypeceptorGameMode::UpdateDynamicSkyLighting(float DeltaSeconds)
 {
 	if (!SunLightActor.IsValid()) return;
-	// Smoothly evolve sun elevation across waves: crisp midday -> golden sunset -> dramatic twilight -> stratosphere dawn!
 	const float CyclePhase = FMath::Fmod(static_cast<float>(FMath::Max(0, CurrentWave - 1)), 8.0f);
-	float TargetPitch = -28.0f;
-	if (CyclePhase < 3.0f) TargetPitch = -26.0f + CyclePhase * 5.0f;       // Golden high sky
-	else if (CyclePhase < 5.0f) TargetPitch = -8.0f + (CyclePhase - 3.0f) * 3.2f; // Blazing sunset火烧云!
-	else if (CyclePhase < 7.0f) TargetPitch = -2.2f;                      // Dramatic dusk/storm horizon
-	else TargetPitch = -18.0f;                                            // Dawn resurgence
+	float TargetPitch = -38.0f;
+	if (CyclePhase < 3.0f) TargetPitch = -40.0f + CyclePhase * 4.5f;
+	else if (CyclePhase < 5.0f) TargetPitch = -22.0f + (CyclePhase - 3.0f) * 4.0f;
+	else if (CyclePhase < 7.0f) TargetPitch = -13.0f;
+	else TargetPitch = -34.0f;
 
 	const FRotator CurRot = SunLightActor->GetActorRotation();
-	const FRotator NewRot(FMath::FInterpTo(CurRot.Pitch, TargetPitch, DeltaSeconds, 0.45f), CurRot.Yaw + DeltaSeconds * 0.6f, 0.0f);
-	SunLightActor->SetActorRotation(NewRot);
+	SunLightActor->SetActorRotation(FRotator(FMath::FInterpTo(CurRot.Pitch, TargetPitch, DeltaSeconds, 0.45f), CurRot.Yaw + DeltaSeconds * 0.4f, 0.0f));
 }
 
 void ATypeceptorGameMode::Tick(float DeltaSeconds)
@@ -146,8 +172,6 @@ void ATypeceptorGameMode::Tick(float DeltaSeconds)
 	}
 
 	UpdateDynamicSkyLighting(DeltaSeconds);
-
-	// Clean invalid enemy pointers
 	ActiveEnemies.RemoveAll([](const TObjectPtr<ATypeceptorEnemy>& E) { return !IsValid(E); });
 
 	if (GamePhase == ETypeceptorGamePhase::Combat)
@@ -170,13 +194,34 @@ void ATypeceptorGameMode::Tick(float DeltaSeconds)
 			PlayerJet->UpdateFlightIntensity(ComboCount, LiveWPM, FocusRemainingSeconds > 0.0f);
 		}
 
-		// Process staggered SALVO ripple fire!
+		// Wingman auto-support upgrade (FCSPreReader): fires a free support missile every 12s!
+		const int32 WingmanRank = GetUpgradeRank(ETypeceptorUpgradeId::FCSPreReader);
+		if (WingmanRank > 0 && ActiveEnemies.Num() > 0)
+		{
+			WingmanAssistTimer += DeltaSeconds;
+			const float Interval = FMath::Max(6.0f, 13.0f - WingmanRank * 2.0f);
+			if (WingmanAssistTimer >= Interval)
+			{
+				WingmanAssistTimer = 0.0f;
+				for (ATypeceptorEnemy* E : ActiveEnemies)
+				{
+					if (IsValid(E) && !E->bMissileInbound && !E->bCoreProtectedByParts)
+					{
+						FTypeceptorSpeechEngine::SpeakEnglishWord(this, E->AssignedWord);
+						FireMissileAtEnemy(E, true);
+						ShowBanner(FString::Printf(TEXT("僚机支援命中：%s (%s)"), *E->AssignedWord, *E->ChineseMeaning), FLinearColor(0.35f, 0.92f, 1.0f), 1.6f);
+						break;
+					}
+				}
+			}
+		}
+
 		if (PendingSalvoTargets.Num() > 0)
 		{
 			SalvoTickAccum += DeltaSeconds;
-			while (SalvoTickAccum >= 0.065f && PendingSalvoTargets.Num() > 0)
+			while (SalvoTickAccum >= 0.08f && PendingSalvoTargets.Num() > 0)
 			{
-				SalvoTickAccum -= 0.065f;
+				SalvoTickAccum -= 0.08f;
 				TWeakObjectPtr<ATypeceptorEnemy> NextTgt = PendingSalvoTargets[0];
 				PendingSalvoTargets.RemoveAt(0);
 				if (NextTgt.IsValid())
@@ -186,12 +231,11 @@ void ATypeceptorGameMode::Tick(float DeltaSeconds)
 			}
 		}
 
-		// Check wave completion
 		if (ActiveEnemies.Num() == 0 && PendingSalvoTargets.Num() == 0)
 		{
 			if (PendingWaveDelay < 0.0f)
 			{
-				PendingWaveDelay = 1.15f;
+				PendingWaveDelay = 1.25f;
 			}
 			else
 			{
@@ -206,9 +250,11 @@ void ATypeceptorGameMode::Tick(float DeltaSeconds)
 	}
 }
 
-void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
+void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR InputLetter)
 {
-	if (UpperLetter < TEXT('A') || UpperLetter > TEXT('Z'))
+	const TCHAR UpperStatKey = FChar::ToUpper(InputLetter);
+	const TCHAR LowerChar = FChar::ToLower(InputLetter);
+	if (UpperStatKey < TEXT('A') || UpperStatKey > TEXT('Z'))
 	{
 		return;
 	}
@@ -217,12 +263,12 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
 	const float ReactionDt = FMath::Clamp(static_cast<float>(Now - LastKeyTimestamp), 0.02f, 2.5f);
 	LastKeyTimestamp = Now;
 
-	const FString CandidateBuffer = InputBuffer + FString::Chr(UpperLetter);
+	const FString CandidateBuffer = InputBuffer + FString::Chr(LowerChar);
 	TotalTypedChars++;
 
-	// Check if CandidateBuffer matches prefix of ANY active valid target/command in current phase!
 	bool bMatchesAnyPrefix = false;
 	bool bExactTargetLock = false;
+	FString WordToPronounce;
 
 	if (GamePhase == ETypeceptorGamePhase::Combat)
 	{
@@ -236,16 +282,16 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
 					if (Enemy->AssignedWord.Equals(CandidateBuffer, ESearchCase::IgnoreCase))
 					{
 						bExactTargetLock = true;
+						WordToPronounce = Enemy->AssignedWord;
 					}
 				}
 			}
 		}
-		// Also check active Tactical Skill codewords
 		static const TPair<FString, ETypeceptorSkillId> SkillWords[] = {
-			{ TEXT("FLARE"),  ETypeceptorSkillId::Flare },
-			{ TEXT("FOCUS"),  ETypeceptorSkillId::Focus },
-			{ TEXT("REPAIR"), ETypeceptorSkillId::Repair },
-			{ TEXT("SALVO"),  ETypeceptorSkillId::Salvo }
+			{ TEXT("flare"),  ETypeceptorSkillId::Flare },
+			{ TEXT("focus"),  ETypeceptorSkillId::Focus },
+			{ TEXT("repair"), ETypeceptorSkillId::Repair },
+			{ TEXT("salvo"),  ETypeceptorSkillId::Salvo }
 		};
 		for (const auto& Pair : SkillWords)
 		{
@@ -255,37 +301,36 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
 				if (Pair.Key.Equals(CandidateBuffer, ESearchCase::IgnoreCase))
 				{
 					bExactTargetLock = true;
+					WordToPronounce = Pair.Key;
 				}
 			}
 		}
 	}
 	else if (GamePhase == ETypeceptorGamePhase::Upgrading)
 	{
-		static const FString Choices[3] = { TEXT("ALPHA"), TEXT("BRAVO"), TEXT("CHARLIE") };
+		static const FString ShortChoices[3] = { TEXT("a"), TEXT("b"), TEXT("c") };
 		for (int32 i = 0; i < OfferedUpgrades.Num() && i < 3; ++i)
 		{
-			if (Choices[i].StartsWith(CandidateBuffer, ESearchCase::IgnoreCase))
+			if (ShortChoices[i].Equals(CandidateBuffer, ESearchCase::IgnoreCase))
 			{
 				bMatchesAnyPrefix = true;
-				if (Choices[i].Equals(CandidateBuffer, ESearchCase::IgnoreCase))
-				{
-					bExactTargetLock = true;
-				}
+				bExactTargetLock = true;
 			}
 		}
 	}
 	else if (GamePhase == ETypeceptorGamePhase::GameOver)
 	{
-		if (FString(TEXT("RETRY")).StartsWith(CandidateBuffer, ESearchCase::IgnoreCase))
+		if (FString(TEXT("retry")).StartsWith(CandidateBuffer, ESearchCase::IgnoreCase))
 		{
 			bMatchesAnyPrefix = true;
-			bExactTargetLock = FString(TEXT("RETRY")).Equals(CandidateBuffer, ESearchCase::IgnoreCase);
+			bExactTargetLock = FString(TEXT("retry")).Equals(CandidateBuffer, ESearchCase::IgnoreCase);
+			if (bExactTargetLock) WordToPronounce = TEXT("retry");
 		}
 	}
 
 	InputBuffer = CandidateBuffer;
 
-	FTypeceptorKeyStat& Stat = KeyStats.FindOrAdd(UpperLetter);
+	FTypeceptorKeyStat& Stat = KeyStats.FindOrAdd(UpperStatKey);
 	Stat.TotalReactionSeconds += ReactionDt;
 
 	if (bMatchesAnyPrefix)
@@ -294,18 +339,17 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
 		TotalCorrectChars++;
 		ConsecutiveCleanKeystrokes++;
 
-		// Laser CIWS Roguelite Upgrade: auto-zap an incoming missile every 16 clean keystrokes!
 		const int32 CiwsRank = GetUpgradeRank(ETypeceptorUpgradeId::LaserCIWS);
 		if (CiwsRank > 0 && GamePhase == ETypeceptorGamePhase::Combat)
 		{
-			const int32 Threshold = FMath::Max(8, 18 - CiwsRank * 2);
+			const int32 Threshold = FMath::Max(6, 12 - CiwsRank * 2);
 			if (ConsecutiveCleanKeystrokes % Threshold == 0)
 			{
 				for (ATypeceptorEnemy* E : ActiveEnemies)
 				{
 					if (IsValid(E) && !E->bMissileInbound && E->EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 					{
-						ShowBanner(TEXT("CIWS LASER AUTO-INTERCEPT!"), FLinearColor(1.0f, 0.78f, 0.15f), 1.2f);
+						ShowBanner(TEXT("激光近防炮自动击毁来袭导弹！"), FLinearColor(1.0f, 0.78f, 0.15f), 1.4f);
 						FireMissileAtEnemy(E, true);
 						break;
 					}
@@ -315,18 +359,24 @@ void ATypeceptorGameMode::OnAlphaKeyPressed(TCHAR UpperLetter)
 
 		if (bExactTargetLock && !bHadExactLockLastKey)
 		{
-			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_RadarLockTone.SFX_RadarLockTone"), 0.90f, 1.0f);
+			// SPEAK THE WORD ALOUD RIGHT BEFORE MISSILE LAUNCH!
+			if (!WordToPronounce.IsEmpty())
+			{
+				FTypeceptorSpeechEngine::SpeakEnglishWord(this, WordToPronounce);
+			}
+			// Soft lock chime so voice pronunciation is loud and crystal clear
+			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_RadarLockTone.SFX_RadarLockTone"), 0.24f, 1.0f);
 		}
 		else
 		{
-			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.55f, FMath::FRandRange(0.96f, 1.06f));
+			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.42f, FMath::FRandRange(0.97f, 1.05f));
 		}
 	}
 	else
 	{
 		Stat.TotalErrors++;
 		ConsecutiveCleanKeystrokes = 0;
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.45f, 0.72f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.35f, 0.72f);
 	}
 
 	bHadExactLockLastKey = bExactTargetLock;
@@ -338,7 +388,7 @@ void ATypeceptorGameMode::OnBackspacePressed()
 	{
 		InputBuffer.LeftChopInline(1);
 		bHadExactLockLastKey = (FindExactLockedEnemy() != nullptr);
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.45f, 0.85f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.38f, 0.85f);
 	}
 }
 
@@ -348,7 +398,21 @@ void ATypeceptorGameMode::OnClearBufferPressed()
 	{
 		InputBuffer.Empty();
 		bHadExactLockLastKey = false;
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.50f, 0.78f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_KeyClick.SFX_KeyClick"), 0.40f, 0.78f);
+	}
+}
+
+void ATypeceptorGameMode::PronounceEnemyWord(ATypeceptorEnemy* Enemy)
+{
+	if (!IsValid(Enemy) || Enemy->AssignedWord.IsEmpty()) return;
+	FTypeceptorSpeechEngine::SpeakEnglishWord(this, Enemy->AssignedWord);
+	if (Enemy->ChineseMeaning.IsEmpty())
+	{
+		ShowBanner(FString::Printf(TEXT("发音朗读：%s  （请在键盘拼写后按空格发射）"), *Enemy->AssignedWord), FLinearColor(0.30f, 0.96f, 1.0f), 2.2f);
+	}
+	else
+	{
+		ShowBanner(FString::Printf(TEXT("发音朗读：%s 【%s】 — 请在键盘拼写后按空格发射！"), *Enemy->AssignedWord, *Enemy->ChineseMeaning), FLinearColor(0.30f, 0.96f, 1.0f), 2.4f);
 	}
 }
 
@@ -359,31 +423,29 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 		return;
 	}
 
-	const FString UpperCmd = InputBuffer.ToUpper();
+	const FString LowerCmd = InputBuffer.ToLower();
 	InputBuffer.Empty();
 	bHadExactLockLastKey = false;
 
-	// 1. Game Over Restart Prompt
 	if (GamePhase == ETypeceptorGamePhase::GameOver)
 	{
-		if (UpperCmd == TEXT("RETRY"))
+		if (LowerCmd == TEXT("retry") || LowerCmd == TEXT("go"))
 		{
 			RestartSortie();
 		}
 		else
 		{
-			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.7f, 1.0f);
+			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.55f, 1.0f);
 		}
 		return;
 	}
 
-	// 2. Roguelite Pure-Keyboard Upgrade Selection (ALPHA / BRAVO / CHARLIE + Space)
 	if (GamePhase == ETypeceptorGamePhase::Upgrading)
 	{
 		int32 PickedIdx = -1;
-		if (UpperCmd == TEXT("ALPHA")) PickedIdx = 0;
-		else if (UpperCmd == TEXT("BRAVO")) PickedIdx = 1;
-		else if (UpperCmd == TEXT("CHARLIE")) PickedIdx = 2;
+		if (LowerCmd == TEXT("a") || LowerCmd == TEXT("alpha")) PickedIdx = 0;
+		else if (LowerCmd == TEXT("b") || LowerCmd == TEXT("bravo")) PickedIdx = 1;
+		else if (LowerCmd == TEXT("c") || LowerCmd == TEXT("charlie")) PickedIdx = 2;
 
 		if (OfferedUpgrades.IsValidIndex(PickedIdx))
 		{
@@ -391,23 +453,21 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 		}
 		else
 		{
-			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.7f, 1.0f);
-			ShowBanner(TEXT("TYPE ALPHA / BRAVO / CHARLIE + SPACE"), FLinearColor(1.0f, 0.4f, 0.2f), 1.4f);
+			PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.55f, 1.0f);
+			ShowBanner(TEXT("请用鼠标点击升级卡，或按 a / b / c + 空格选择！"), FLinearColor(1.0f, 0.65f, 0.20f), 1.8f);
 		}
 		return;
 	}
 
-	// 3. Combat Tactical Skill Call-ins (FLARE / FOCUS / REPAIR / SALVO + Space)
-	if (TryExecuteTacticalSkill(UpperCmd))
+	if (TryExecuteTacticalSkill(LowerCmd))
 	{
 		return;
 	}
 
-	// 4. Combat Fox-2 Enemy Word Match!
 	ATypeceptorEnemy* MatchedEnemy = nullptr;
 	for (ATypeceptorEnemy* Enemy : ActiveEnemies)
 	{
-		if (IsValid(Enemy) && !Enemy->bMissileInbound && !Enemy->bCoreProtectedByParts && Enemy->AssignedWord.Equals(UpperCmd, ESearchCase::IgnoreCase))
+		if (IsValid(Enemy) && !Enemy->bMissileInbound && !Enemy->bCoreProtectedByParts && Enemy->AssignedWord.Equals(LowerCmd, ESearchCase::IgnoreCase))
 		{
 			MatchedEnemy = Enemy;
 			break;
@@ -416,49 +476,45 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 
 	if (MatchedEnemy)
 	{
+		// Ensure pronunciation plays if not already playing from 0.1s ago!
+		FTypeceptorSpeechEngine::SpeakEnglishWord(this, MatchedEnemy->AssignedWord);
+
 		const int32 WordLen = MatchedEnemy->AssignedWord.Len();
-		const TCHAR FirstChar = (WordLen > 0) ? MatchedEnemy->AssignedWord[0] : 0;
+		const TCHAR FirstChar = (WordLen > 0) ? FChar::ToLower(MatchedEnemy->AssignedWord[0]) : 0;
 
 		ComboCount++;
 		MaxComboCount = FMath::Max(MaxComboCount, ComboCount);
 		ConsecutiveCleanLaunches++;
 
-		// Tactical Energy Gain (+Afterburner Overclock upgrade scaling)
-		float EnergyGain = 4.5f + WordLen * 1.35f + FMath::Min(ComboCount * 0.22f, 6.0f);
+		float EnergyGain = 6.0f + WordLen * 1.6f + FMath::Min(ComboCount * 0.3f, 8.0f);
 		const int32 OverclockRank = GetUpgradeRank(ETypeceptorUpgradeId::AfterburnerOverclock);
 		if (OverclockRank > 0)
 		{
-			EnergyGain *= (1.0f + 0.40f * OverclockRank);
+			EnergyGain *= (1.0f + 0.45f * OverclockRank);
 		}
 		TacticalEnergy = FMath::Clamp(TacticalEnergy + EnergyGain, 0.0f, 100.0f);
-		Score += WordLen * 100 * (1 + ComboCount / 5);
+		Score += WordLen * 100 * (1 + ComboCount / 4);
 
-		// Evasive barrel roll if intercepting an urgent incoming missile!
+		if (!MatchedEnemy->ChineseMeaning.IsEmpty())
+		{
+			ShowBanner(FString::Printf(TEXT("发射命中！ %s  =  %s"), *MatchedEnemy->AssignedWord, *MatchedEnemy->ChineseMeaning), FLinearColor(0.25f, 1.0f, 0.68f), 1.6f);
+		}
+
 		if (MatchedEnemy->EnemyKind == ETypeceptorEnemyKind::IncomingMissile && PlayerJet.IsValid())
 		{
 			PlayerJet->TriggerBarrelRoll((MatchedEnemy->GetActorLocation().Y >= 0.0f) ? -1.0f : 1.0f);
-			ShowBanner(TEXT("FOX-2 MISSILE INTERCEPTED!"), FLinearColor(0.20f, 0.95f, 1.0f), 1.1f);
 		}
 
 		FireMissileAtEnemy(MatchedEnemy, false);
 
-		// Roguelite Upgrade: Initial Resonance (same initial letter consecutive launch)
 		if (GetUpgradeRank(ETypeceptorUpgradeId::InitialResonance) > 0 && FirstChar != 0 && FirstChar == LastLockedInitial)
 		{
-			TacticalEnergy = FMath::Clamp(TacticalEnergy + 15.0f, 0.0f, 100.0f);
-			for (ATypeceptorEnemy* Other : ActiveEnemies)
-			{
-				if (IsValid(Other) && Other != MatchedEnemy)
-				{
-					Other->ApplyEmpStun(3.0f);
-				}
-			}
-			ShowBanner(FString::Printf(TEXT("'%c' INITIAL RESONANCE - EMP STUN!"), FirstChar), FLinearColor(1.0f, 0.65f, 0.15f), 1.3f);
+			TacticalEnergy = FMath::Clamp(TacticalEnergy + 20.0f, 0.0f, 100.0f);
+			ShowBanner(FString::Printf(TEXT("首字母 '%c' 共鸣！能量 +20"), FirstChar), FLinearColor(1.0f, 0.72f, 0.15f), 1.5f);
 		}
 		LastLockedInitial = FirstChar;
 
-		// Roguelite Upgrade: Twin Pylon Link (7+ letter word launches free bonus micro-missile!)
-		if (GetUpgradeRank(ETypeceptorUpgradeId::TwinPylonLink) > 0 && WordLen >= 7)
+		if (GetUpgradeRank(ETypeceptorUpgradeId::TwinPylonLink) > 0 && WordLen >= 5)
 		{
 			for (ATypeceptorEnemy* BonusTgt : ActiveEnemies)
 			{
@@ -470,8 +526,7 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 			}
 		}
 
-		// Roguelite Upgrade: Hive Micro-Pod (every 4th streak launch fires +1 extra homing missile!)
-		if (GetUpgradeRank(ETypeceptorUpgradeId::HiveMicroPod) > 0 && (ConsecutiveCleanLaunches % 4 == 0))
+		if (GetUpgradeRank(ETypeceptorUpgradeId::HiveMicroPod) > 0 && (ConsecutiveCleanLaunches % 3 == 0))
 		{
 			for (ATypeceptorEnemy* HiveTgt : ActiveEnemies)
 			{
@@ -485,18 +540,17 @@ void ATypeceptorGameMode::OnSpaceLaunchPressed()
 	}
 	else
 	{
-		// Mismatched Space pressed -> Auto-Clear Buffer (already cleared above!) + Check Fault Stabilizer!
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.85f, 1.0f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_LockFail.SFX_LockFail"), 0.50f, 1.0f);
 		ConsecutiveCleanLaunches = 0;
 		if (RemainingComboGuards > 0)
 		{
 			RemainingComboGuards--;
-			ShowBanner(TEXT("LOCK FAILED - COMBO GUARDED!"), FLinearColor(0.85f, 0.55f, 1.0f), 1.3f);
+			ShowBanner(TEXT("拼写未匹配已清空（连击保护罩生效！）"), FLinearColor(0.85f, 0.60f, 1.0f), 1.5f);
 		}
 		else
 		{
 			ComboCount = 0;
-			ShowBanner(TEXT("NO TARGET LOCK - BUFFER CLEARED"), FLinearColor(1.0f, 0.25f, 0.20f), 1.3f);
+			ShowBanner(TEXT("拼写未完整匹配，输入框已自动清空，请重新输入！"), FLinearColor(1.0f, 0.45f, 0.25f), 1.6f);
 		}
 	}
 }
@@ -530,15 +584,47 @@ void ATypeceptorGameMode::FireMissileAtEnemy(ATypeceptorEnemy* TargetEnemy, bool
 		Missile->LaunchAtTarget(TargetEnemy, BaseCruise, SpeedMul, bHasHE);
 	}
 
-	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_MissileLaunch.SFX_MissileLaunch"), bFreeBonusMissile ? 0.65f : 0.92f, bFreeBonusMissile ? 1.18f : FMath::FRandRange(0.96f, 1.06f));
+	// Moderate launch whoosh volume so the spoken English word remains clear!
+	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_MissileLaunch.SFX_MissileLaunch"), bFreeBonusMissile ? 0.32f : 0.42f, bFreeBonusMissile ? 1.15f : 1.0f);
 }
 
-bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& UpperCmd)
+bool ATypeceptorGameMode::TriggerSkillById(ETypeceptorSkillId Skill)
 {
-	if (UpperCmd == TEXT("FLARE") && CanActivateSkill(ETypeceptorSkillId::Flare))
+	switch (Skill)
+	{
+	case ETypeceptorSkillId::Flare:  return TryExecuteTacticalSkill(TEXT("flare"));
+	case ETypeceptorSkillId::Focus:  return TryExecuteTacticalSkill(TEXT("focus"));
+	case ETypeceptorSkillId::Repair: return TryExecuteTacticalSkill(TEXT("repair"));
+	case ETypeceptorSkillId::Salvo:  return TryExecuteTacticalSkill(TEXT("salvo"));
+	}
+	return false;
+}
+
+void ATypeceptorGameMode::SelectUpgradeByIndex(int32 CardIndex)
+{
+	if (GamePhase == ETypeceptorGamePhase::Upgrading && OfferedUpgrades.IsValidIndex(CardIndex))
+	{
+		InputBuffer.Empty();
+		bHadExactLockLastKey = false;
+		ApplyChosenUpgrade(OfferedUpgrades[CardIndex]);
+	}
+}
+
+void ATypeceptorGameMode::TriggerRetrySortie()
+{
+	if (GamePhase == ETypeceptorGamePhase::GameOver)
+	{
+		InputBuffer.Empty();
+		RestartSortie();
+	}
+}
+
+bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& LowerCmd)
+{
+	if (LowerCmd == TEXT("flare") && CanActivateSkill(ETypeceptorSkillId::Flare))
 	{
 		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Flare);
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_FlareSalvo.SFX_FlareSalvo"), 1.0f, 1.0f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_FlareSalvo.SFX_FlareSalvo"), 0.70f, 1.0f);
 
 		if (PlayerJet.IsValid() && GetWorld())
 		{
@@ -555,7 +641,6 @@ bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& UpperCmd)
 			}
 		}
 
-		// Detonate all enemy IncomingMissiles!
 		int32 ClearedMissiles = 0;
 		TArray<ATypeceptorEnemy*> ToDestroy;
 		for (ATypeceptorEnemy* E : ActiveEnemies)
@@ -581,38 +666,38 @@ bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& UpperCmd)
 		const int32 SiphonRank = GetUpgradeRank(ETypeceptorUpgradeId::FlareSiphon);
 		if (SiphonRank > 0 && ClearedMissiles > 0)
 		{
-			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + ClearedMissiles * 10.0f * SiphonRank);
+			PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + ClearedMissiles * 12.0f * SiphonRank);
 		}
-		ShowBanner(FString::Printf(TEXT("CHAFF & FLARES DEPLOYED (%d MISSILES CLEARED)"), ClearedMissiles), FLinearColor(1.0f, 0.80f, 0.15f), 2.0f);
+		ShowBanner(FString::Printf(TEXT("热诱弹释放！已清空 %d 枚来袭导弹"), ClearedMissiles), FLinearColor(1.0f, 0.80f, 0.15f), 2.0f);
 		return true;
 	}
 
-	if (UpperCmd == TEXT("FOCUS") && CanActivateSkill(ETypeceptorSkillId::Focus))
+	if (LowerCmd == TEXT("focus") && CanActivateSkill(ETypeceptorSkillId::Focus))
 	{
 		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Focus);
-		FocusRemainingSeconds = 6.5f;
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.9f, 1.15f);
-		ShowBanner(TEXT("CHRONO FOCUS OVERDRIVE - 72% TIME DILATION"), FLinearColor(0.10f, 1.0f, 0.72f), 2.2f);
+		FocusRemainingSeconds = 7.5f;
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.75f, 1.15f);
+		ShowBanner(TEXT("子弹时间开启：全场敌机慢动作 7.5 秒！"), FLinearColor(0.10f, 1.0f, 0.72f), 2.2f);
 		return true;
 	}
 
-	if (UpperCmd == TEXT("REPAIR") && CanActivateSkill(ETypeceptorSkillId::Repair))
+	if (LowerCmd == TEXT("repair") && CanActivateSkill(ETypeceptorSkillId::Repair))
 	{
 		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Repair);
-		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 38.0f);
+		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 45.0f);
 		if (PlayerJet.IsValid())
 		{
 			PlayerJet->TriggerShieldFlash(FLinearColor(0.15f, 1.0f, 0.45f));
 		}
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.95f, 0.95f);
-		ShowBanner(TEXT("NANO-SHIELD INTEGRITY RESTORED (+38)"), FLinearColor(0.20f, 1.0f, 0.45f), 1.8f);
+		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.75f, 0.95f);
+		ShowBanner(TEXT("纳米护盾修复完成（+45 护盾）！"), FLinearColor(0.20f, 1.0f, 0.45f), 1.8f);
 		return true;
 	}
 
-	if (UpperCmd == TEXT("SALVO") && CanActivateSkill(ETypeceptorSkillId::Salvo))
+	if (LowerCmd == TEXT("salvo") && CanActivateSkill(ETypeceptorSkillId::Salvo))
 	{
 		TacticalEnergy -= GetSkillEnergyCost(ETypeceptorSkillId::Salvo);
-		const int32 MaxTargets = 7 + GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 4;
+		const int32 MaxTargets = 6 + GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 4;
 		int32 Queued = 0;
 		for (ATypeceptorEnemy* E : ActiveEnemies)
 		{
@@ -624,7 +709,7 @@ bool ATypeceptorGameMode::TryExecuteTacticalSkill(const FString& UpperCmd)
 				Queued++;
 			}
 		}
-		ShowBanner(FString::Printf(TEXT("FOX-3 OMNI-SALVO UNLEASHED (%d LOCKED!)"), Queued), FLinearColor(0.10f, 0.92f, 1.0f), 2.2f);
+		ShowBanner(FString::Printf(TEXT("全弹齐射！已锁定 %d 个目标！"), Queued), FLinearColor(0.10f, 0.92f, 1.0f), 2.2f);
 		return true;
 	}
 
@@ -635,10 +720,10 @@ int32 ATypeceptorGameMode::GetSkillEnergyCost(ETypeceptorSkillId Skill) const
 {
 	switch (Skill)
 	{
-	case ETypeceptorSkillId::Flare:  return 32;
-	case ETypeceptorSkillId::Focus:  return 48;
-	case ETypeceptorSkillId::Repair: return 55;
-	case ETypeceptorSkillId::Salvo:  return FMath::Max(45, 80 - GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 15);
+	case ETypeceptorSkillId::Flare:  return 30;
+	case ETypeceptorSkillId::Focus:  return 45;
+	case ETypeceptorSkillId::Repair: return 50;
+	case ETypeceptorSkillId::Salvo:  return FMath::Max(45, 75 - GetUpgradeRank(ETypeceptorUpgradeId::SalvoExpansion) * 15);
 	}
 	return 50;
 }
@@ -654,69 +739,113 @@ void ATypeceptorGameMode::StartNextWave()
 	GamePhase = ETypeceptorGamePhase::Combat;
 	InputBuffer.Empty();
 	bHadExactLockLastKey = false;
-	RemainingComboGuards = GetUpgradeRank(ETypeceptorUpgradeId::FaultStabilizer);
+	RemainingComboGuards = GetUpgradeRank(ETypeceptorUpgradeId::FaultStabilizer) * 2;
 
 	const int32 AegisRank = GetUpgradeRank(ETypeceptorUpgradeId::ReactiveAegis);
 	if (AegisRank > 0)
 	{
-		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 25.0f * AegisRank);
+		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 30.0f * AegisRank);
 	}
 
-	// Boss Wave every 5th wave!
+	// Boss Wave every 5th wave (kid-friendly 3 hardpoints on first Boss at Wave 5, 5 hardpoints at Wave 10+)
 	if (CurrentWave % 5 == 0)
 	{
-		ATypeceptorEnemy* Boss = SpawnEnemyUnit(ETypeceptorEnemyKind::ArsenalBoss, FVector(11500.0f, 0.0f, 850.0f));
+		ATypeceptorEnemy* Boss = SpawnEnemyUnit(ETypeceptorEnemyKind::ArsenalBoss, FVector(6400.0f, 0.0f, 680.0f));
 		if (Boss)
 		{
-			static const FName BossSockets[] = {
+			TArray<FName> BossSockets = {
 				TEXT("SOCKET_Part_RadarTower"),
 				TEXT("SOCKET_Part_MissileBay_L"),
-				TEXT("SOCKET_Part_MissileBay_R"),
-				TEXT("SOCKET_Part_Engine_L1"),
-				TEXT("SOCKET_Part_Engine_R1")
+				TEXT("SOCKET_Part_MissileBay_R")
 			};
+			if (CurrentWave >= 10)
+			{
+				BossSockets.Add(TEXT("SOCKET_Part_Engine_L1"));
+				BossSockets.Add(TEXT("SOCKET_Part_Engine_R1"));
+			}
 			for (const FName& Sock : BossSockets)
 			{
 				SpawnEnemyUnit(ETypeceptorEnemyKind::BossSubPart, FVector::ZeroVector, Boss, Sock);
 			}
 		}
-		ShowBanner(FString::Printf(TEXT("WARNING: WAVE %d - ARSENAL SKY CARRIER DETECTED!"), CurrentWave), FLinearColor(1.0f, 0.22f, 0.15f), 3.0f);
-		PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_MissileAlertBeep.SFX_MissileAlertBeep"), 0.9f, 0.85f);
+		ShowBanner(FString::Printf(TEXT("第 %d 关：巨型空中母舰 Boss 登场！先击破子部件！"), CurrentWave), FLinearColor(1.0f, 0.35f, 0.18f), 3.2f);
 		return;
 	}
 
-	// Standard / Elite Escalating Wave Formation
-	const int32 NumInterceptors = FMath::Clamp(2 + CurrentWave / 2, 2, 6);
-	const int32 NumDrones = FMath::Clamp(1 + CurrentWave, 2, 8);
-	const int32 NumHeavy = (CurrentWave >= 3) ? FMath::Clamp((CurrentWave - 1) / 2, 1, 2) : 0;
-	const int32 NumJammers = (CurrentWave >= 4 && CurrentWave % 2 == 0) ? 1 : 0;
+	// GENTLE ELEMENTARY SCHOOL GRADUAL DIFFICULTY PROGRESSION!
+	// Wave 1: Only 2 calm planes (3-4 letter easy words, zero incoming missiles!)
+	// Wave 2: Only 3 calm planes (3-4 letter easy words, zero incoming missiles!)
+	// Wave 3: 2 calm planes + 1 very slow drone (introduces 4-5 letter Grade-3 words, zero missiles!)
+	// Wave 4: 2 planes + 1 slow drone (gentle first slow incoming missile every ~18s)
+	// Wave 6+: Gradually expands up to 4-5 targets, Heavy Gunship at Wave 6+, EW Spelling-Quiz Jammer at Wave 8+!
+	int32 NumInterceptors = 2;
+	int32 NumDrones = 0;
+	int32 NumHeavy = 0;
+	int32 NumJammers = 0;
+
+	if (CurrentWave == 1)
+	{
+		NumInterceptors = 2;
+	}
+	else if (CurrentWave == 2)
+	{
+		NumInterceptors = 3;
+	}
+	else if (CurrentWave <= 4)
+	{
+		NumInterceptors = 2;
+		NumDrones = 1;
+	}
+	else if (CurrentWave <= 7)
+	{
+		NumInterceptors = 2;
+		NumDrones = 2;
+		NumHeavy = (CurrentWave >= 6) ? 1 : 0;
+	}
+	else
+	{
+		NumInterceptors = FMath::Min(3, 2 + (CurrentWave - 6) / 3);
+		NumDrones = FMath::Min(3, 1 + (CurrentWave - 5) / 2);
+		NumHeavy = 1;
+		NumJammers = (CurrentWave % 2 == 0) ? 1 : 0;
+	}
 
 	for (int32 i = 0; i < NumInterceptors; ++i)
 	{
 		const float SpreadY = (i - (NumInterceptors - 1) * 0.5f) * 1850.0f;
-		const float SpreadZ = FMath::FRandRange(-320.0f, 760.0f);
-		SpawnEnemyUnit(ETypeceptorEnemyKind::LightInterceptor, FVector(FMath::FRandRange(6400.f, 9200.f), SpreadY, SpreadZ));
+		const float SpreadZ = 320.0f + (i % 2) * 360.0f;
+		const float DistX = 4400.0f + (i % 3) * 480.0f;
+		SpawnEnemyUnit(ETypeceptorEnemyKind::LightInterceptor, FVector(DistX, SpreadY, SpreadZ));
 	}
 
 	for (int32 i = 0; i < NumDrones; ++i)
 	{
-		const float SpreadY = FMath::FRandRange(-3600.0f, 3600.0f);
-		const float SpreadZ = FMath::FRandRange(-480.0f, 980.0f);
-		SpawnEnemyUnit(ETypeceptorEnemyKind::SwarmDrone, FVector(FMath::FRandRange(7200.f, 11200.f), SpreadY, SpreadZ));
+		const float Lane = (i - (NumDrones - 1) * 0.5f);
+		const float SpreadY = Lane * 1450.0f + ((NumDrones == 1) ? 0.0f : FMath::FRandRange(-100.f, 100.f));
+		const float SpreadZ = 680.0f + (i % 2) * 280.0f;
+		const float DistX = 5200.0f + i * 500.0f;
+		SpawnEnemyUnit(ETypeceptorEnemyKind::SwarmDrone, FVector(DistX, SpreadY, SpreadZ));
 	}
 
 	for (int32 i = 0; i < NumHeavy; ++i)
 	{
-		const float SideY = (i % 2 == 0 ? -1.0f : 1.0f) * 2400.0f;
-		SpawnEnemyUnit(ETypeceptorEnemyKind::HeavyGunship, FVector(8800.0f, SideY, 550.0f));
+		const float SideY = (i % 2 == 0 ? -1.0f : 1.0f) * 1750.0f;
+		SpawnEnemyUnit(ETypeceptorEnemyKind::HeavyGunship, FVector(5000.0f, SideY, 620.0f));
 	}
 
 	for (int32 i = 0; i < NumJammers; ++i)
 	{
-		SpawnEnemyUnit(ETypeceptorEnemyKind::EWJammer, FVector(9600.0f, 0.0f, 1150.0f));
+		SpawnEnemyUnit(ETypeceptorEnemyKind::EWJammer, FVector(5400.0f, 0.0f, 980.0f));
 	}
 
-	ShowBanner(FString::Printf(TEXT("WAVE %d - AIRSPACE ENGAGED"), CurrentWave), FLinearColor(0.20f, 0.95f, 1.0f), 2.2f);
+	if (CurrentWave == 1)
+	{
+		ShowBanner(TEXT("第 1 关（热身练习）：看清飞机上的小写单词，拼完听发音，按空格发射！"), FLinearColor(0.25f, 1.0f, 0.72f), 3.5f);
+	}
+	else
+	{
+		ShowBanner(FString::Printf(TEXT("第 %d 关开始！加油拼写单词！"), CurrentWave), FLinearColor(0.25f, 0.95f, 1.0f), 2.2f);
+	}
 }
 
 ATypeceptorEnemy* ATypeceptorGameMode::SpawnEnemyUnit(
@@ -731,15 +860,14 @@ ATypeceptorEnemy* ATypeceptorGameMode::SpawnEnemyUnit(
 	const FVector BasePos = PlayerJet.IsValid() ? PlayerJet->GetActorLocation() : FVector(0.f, 0.f, 180000.f);
 	const FVector SpawnLoc = BasePos + FormationOffset;
 
-	const bool bPreReadTrim = (GetUpgradeRank(ETypeceptorUpgradeId::FCSPreReader) > 0) && (FMath::FRand() < 0.35f);
-	const FString UniqueWord = FTypeceptorWordLibrary::PickUniqueWord(Kind, CurrentWave, GatherActiveWords(), bPreReadTrim);
+	const FTypeceptorWordEntry WordEntry = FTypeceptorWordLibrary::PickUniqueWordEntry(Kind, CurrentWave, GatherActiveLowerWords());
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	ATypeceptorEnemy* NewEnemy = World->SpawnActor<ATypeceptorEnemy>(ATypeceptorEnemy::StaticClass(), SpawnLoc, FRotator::ZeroRotator, Params);
 	if (NewEnemy)
 	{
-		NewEnemy->InitializeEnemy(this, Kind, UniqueWord, FormationOffset, CurrentWave, ParentBoss, AttachSocket);
+		NewEnemy->InitializeEnemy(this, Kind, WordEntry, FormationOffset, CurrentWave, ParentBoss, AttachSocket);
 		ActiveEnemies.Add(NewEnemy);
 	}
 	return NewEnemy;
@@ -747,19 +875,20 @@ ATypeceptorEnemy* ATypeceptorGameMode::SpawnEnemyUnit(
 
 void ATypeceptorGameMode::SpawnEnemyIncomingMissile(const FVector& SpawnWorldPos)
 {
-	if (GamePhase != ETypeceptorGamePhase::Combat || !PlayerJet.IsValid()) return;
+	if (GamePhase != ETypeceptorGamePhase::Combat || !PlayerJet.IsValid() || CurrentWave < 4) return;
 
-	// Cap simultaneous incoming missiles so screen stays readable and fair
+	// Cap simultaneous incoming missiles gently (1 in Waves 4-6, max 2-3 in higher waves!)
 	int32 ActiveMissiles = 0;
 	for (const ATypeceptorEnemy* E : ActiveEnemies)
 	{
 		if (IsValid(E) && E->EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ActiveMissiles++;
 	}
-	if (ActiveMissiles >= FMath::Min(5, 2 + CurrentWave / 2)) return;
+	const int32 MaxAllowed = (CurrentWave <= 6) ? 1 : FMath::Min(3, 1 + (CurrentWave - 4) / 3);
+	if (ActiveMissiles >= MaxAllowed) return;
 
 	const FVector RelOffset = SpawnWorldPos - PlayerJet->GetActorLocation();
 	SpawnEnemyUnit(ETypeceptorEnemyKind::IncomingMissile, RelOffset);
-	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_MissileAlertBeep.SFX_MissileAlertBeep"), 0.72f, 1.0f);
+	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_MissileAlertBeep.SFX_MissileAlertBeep"), 0.45f, 1.0f);
 }
 
 void ATypeceptorGameMode::HandleEnemyReachedPlayer(ATypeceptorEnemy* Enemy, float BaseDamage)
@@ -777,7 +906,7 @@ void ATypeceptorGameMode::HandleEnemyReachedPlayer(ATypeceptorEnemy* Enemy, floa
 	{
 		if (ATypeceptorExplosionFX* Boom = GetWorld()->SpawnActor<ATypeceptorExplosionFX>(ATypeceptorExplosionFX::StaticClass(), Enemy->GetActorLocation(), FRotator::ZeroRotator))
 		{
-			Boom->InitializeExplosion(0.95f, FLinearColor(1.0f, 0.25f, 0.10f));
+			Boom->InitializeExplosion(0.90f, FLinearColor(1.0f, 0.25f, 0.10f));
 		}
 	}
 
@@ -788,26 +917,28 @@ void ATypeceptorGameMode::HandleEnemyReachedPlayer(ATypeceptorEnemy* Enemy, floa
 	{
 		GamePhase = ETypeceptorGamePhase::GameOver;
 		InputBuffer.Empty();
-		ShowBanner(TEXT("HULL CRITICAL - TYPE 'RETRY' + SPACE FOR NEW SORTIE"), FLinearColor(1.0f, 0.20f, 0.15f), 5.0f);
+		ShowBanner(TEXT("护盾耗尽！点击【再来一局】或输入 retry + 空格重新出发"), FLinearColor(1.0f, 0.35f, 0.20f), 5.0f);
 	}
 	else
 	{
-		ShowBanner(FString::Printf(TEXT("MISSILE IMPACT! HULL %.0f%%"), PlayerHull), FLinearColor(1.0f, 0.22f, 0.15f), 1.5f);
+		ShowBanner(FString::Printf(TEXT("受到撞击！剩余护盾 %.0f"), PlayerHull), FLinearColor(1.0f, 0.35f, 0.20f), 1.6f);
 	}
 }
 
 void ATypeceptorGameMode::NotifyEnemyDestroyed(ATypeceptorEnemy* Enemy, const FVector& ImpactPos)
 {
 	TotalKills++;
-	Score += (Enemy && Enemy->EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 5000 : 250;
+	Score += (Enemy && Enemy->EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 3000 : 200;
 	ActiveEnemies.Remove(Enemy);
 }
 
 void ATypeceptorGameMode::AssignNextStageWord(ATypeceptorEnemy* Enemy)
 {
 	if (!IsValid(Enemy)) return;
-	Enemy->AssignedWord = FTypeceptorWordLibrary::PickUniqueWord(Enemy->EnemyKind, CurrentWave, GatherActiveWords(), false);
-	ShowBanner(TEXT("ARMOR SHIELD SHATTERED - NEXT STAGE LOCK READY!"), FLinearColor(1.0f, 0.72f, 0.15f), 1.5f);
+	const FTypeceptorWordEntry NextEntry = FTypeceptorWordLibrary::PickUniqueWordEntry(Enemy->EnemyKind, CurrentWave, GatherActiveLowerWords());
+	Enemy->AssignedWord = NextEntry.Word;
+	Enemy->ChineseMeaning = NextEntry.ChineseMeaning;
+	ShowBanner(TEXT("敌机护盾已击破！继续输入新单词彻底摧毁它！"), FLinearColor(1.0f, 0.76f, 0.15f), 1.8f);
 }
 
 void ATypeceptorGameMode::EnterUpgradePhase()
@@ -815,7 +946,7 @@ void ATypeceptorGameMode::EnterUpgradePhase()
 	GamePhase = ETypeceptorGamePhase::Upgrading;
 	InputBuffer.Empty();
 	bHadExactLockLastKey = false;
-	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.95f, 1.0f);
+	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.75f, 1.0f);
 
 	const TArray<FTypeceptorUpgradeDef>& All = FTypeceptorWordLibrary::GetAllUpgrades();
 	TArray<int32> Indices;
@@ -839,17 +970,19 @@ void ATypeceptorGameMode::ApplyChosenUpgrade(const FTypeceptorUpgradeDef& Chosen
 
 	if (Chosen.Id == ETypeceptorUpgradeId::ReactiveAegis)
 	{
-		MaxPlayerHull += 25.0f;
-		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 25.0f);
+		MaxPlayerHull += 30.0f;
+		PlayerHull = FMath::Min(MaxPlayerHull, PlayerHull + 30.0f);
 	}
 
-	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 1.0f, 1.18f);
-	ShowBanner(FString::Printf(TEXT("INSTALLED: %s (RANK %d)"), *Chosen.Title, Rank), Chosen.ThemeColor, 2.0f);
+	PlayUiSound(TEXT("/Game/Typeceptor/Audio/SFX_TacticalUpgrade.SFX_TacticalUpgrade"), 0.85f, 1.15f);
+	ShowBanner(FString::Printf(TEXT("已装备升级：%s（等级 %d）"), *Chosen.Title, Rank), Chosen.ThemeColor, 2.0f);
 	StartNextWave();
 }
 
 void ATypeceptorGameMode::RestartSortie()
 {
+	FTypeceptorWordLibrary::ReloadExternalWordList();
+
 	for (ATypeceptorEnemy* E : ActiveEnemies)
 	{
 		if (IsValid(E)) E->Destroy();
@@ -859,14 +992,15 @@ void ATypeceptorGameMode::RestartSortie()
 	InstalledUpgrades.Empty();
 
 	CurrentWave = 0;
-	MaxPlayerHull = 100.0f;
-	PlayerHull = 100.0f;
+	MaxPlayerHull = 120.0f;
+	PlayerHull = 120.0f;
 	TacticalEnergy = 40.0f;
 	ComboCount = 0;
 	MaxComboCount = 0;
 	TotalKills = 0;
 	Score = 0;
 	CombatElapsedSeconds = 0.0f;
+	WingmanAssistTimer = 0.0f;
 	TotalCorrectChars = 0;
 	TotalTypedChars = 0;
 	LiveWPM = 0.0f;
@@ -880,17 +1014,17 @@ void ATypeceptorGameMode::RestartSortie()
 	StartNextWave();
 }
 
-TSet<FString> ATypeceptorGameMode::GatherActiveWords() const
+TSet<FString> ATypeceptorGameMode::GatherActiveLowerWords() const
 {
-	TSet<FString> Words;
+	TSet<FString> LowerWords;
 	for (const ATypeceptorEnemy* E : ActiveEnemies)
 	{
 		if (IsValid(E) && !E->AssignedWord.IsEmpty())
 		{
-			Words.Add(E->AssignedWord);
+			LowerWords.Add(E->AssignedWord.ToLower());
 		}
 	}
-	return Words;
+	return LowerWords;
 }
 
 ATypeceptorEnemy* ATypeceptorGameMode::FindExactLockedEnemy() const

@@ -21,4 +21,5 @@ private:
 	void HandleSpaceKey();
 	void HandleBackspaceKey();
 	void HandleClearKey();
+	void HandleLeftMouseClick();
 };

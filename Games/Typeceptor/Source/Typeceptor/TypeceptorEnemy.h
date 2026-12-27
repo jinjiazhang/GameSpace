@@ -19,11 +19,11 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
 
-	/** Configures this enemy right after spawning. */
+	/** Configures this enemy right after spawning (preserves natural lowercase Word + ChineseMeaning). */
 	void InitializeEnemy(
 		ATypeceptorGameMode* InGameMode,
 		ETypeceptorEnemyKind InKind,
-		const FString& InWord,
+		const FTypeceptorWordEntry& InWordEntry,
 		const FVector& InFormationOffset,
 		int32 InWaveNumber,
 		ATypeceptorEnemy* InParentBoss = nullptr,
@@ -61,6 +61,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy")
 	FString AssignedWord;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy")
+	FString ChineseMeaning;
 
 	/** Remaining armor phases (HeavyGunship = 2, ArsenalBoss core = 3, regular = 1). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy")

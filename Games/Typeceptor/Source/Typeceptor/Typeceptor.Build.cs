@@ -25,5 +25,10 @@ public class Typeceptor : ModuleRules
 			"SlateCore",
 			"RenderCore"
 		});
+
+		if (Target.Platform == UnrealTargetPlatform.Win64)
+		{
+			PublicSystemLibraries.AddRange(new string[] { "sapi.lib", "ole32.lib" });
+		}
 	}
 }
