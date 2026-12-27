@@ -57,6 +57,29 @@ void ATypeceptorPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::BackSpace, IE_Pressed, this, &ATypeceptorPlayerController::HandleBackspaceKey);
 	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATypeceptorPlayerController::HandleClearKey);
 
+	// Direct 1 / 2 / 3 shortcut keys for instant Chinese upgrade card selection!
+	static const FKey ChoiceKeys[6] = {
+		EKeys::One, EKeys::Two, EKeys::Three,
+		EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree
+	};
+	for (int32 i = 0; i < 6; ++i)
+	{
+		const int32 CardIdx = i % 3;
+		FInputKeyBinding NumBind(FInputChord(ChoiceKeys[i]), IE_Pressed);
+		NumBind.bConsumeInput = true;
+		NumBind.KeyDelegate.GetDelegateForManualSet().BindLambda([this, CardIdx]()
+		{
+			if (UWorld* World = GetWorld())
+			{
+				if (ATypeceptorGameMode* GM = World->GetAuthGameMode<ATypeceptorGameMode>())
+				{
+					GM->SelectUpgradeByIndex(CardIdx);
+				}
+			}
+		});
+		InputComponent->KeyBindings.Add(MoveTemp(NumBind));
+	}
+
 	// Left Mouse Click routes to HUD interactive buttons while keeping cursor unlocked and returning focus to game viewport!
 	FInputKeyBinding ClickBinding(FInputChord(EKeys::LeftMouseButton), IE_Pressed);
 	ClickBinding.bConsumeInput = false;

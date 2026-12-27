@@ -1,9 +1,44 @@
 #include "TypeceptorEnemy.h"
+#include "TypeceptorAssets.h"
 #include "TypeceptorGameMode.h"
 #include "TypeceptorJetPawn.h"
+#include "TypeceptorMissile.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+
+namespace
+{
+	/**
+	 * External per-enemy dogfight agility & contrail state (preserves 100% binary UCLASS layout for Live Coding!).
+	 */
+	struct FEnemyDogfightState
+	{
+		FVector PrevLocalOffset = FVector::ZeroVector;
+		FVector EntryStartOffset = FVector::ZeroVector;
+		float EntryProgress = 1.0f;
+		bool bHasPrevOffset = false;
+		float JinkCooldown = 5.0f;
+		float JinkRollAlpha = -1.0f;
+		float JinkDir = 1.0f;
+		FVector LastTrailPos = FVector::ZeroVector;
+		TWeakObjectPtr<ATypeceptorSmokeTrailFX> RedMissileTrail;
+	};
+
+	TMap<TWeakObjectPtr<const ATypeceptorEnemy>, FEnemyDogfightState> GEnemyStates;
+
+	void CleanupEnemyTrail(const ATypeceptorEnemy* Enemy)
+	{
+		if (FEnemyDogfightState* St = GEnemyStates.Find(Enemy))
+		{
+			if (St->RedMissileTrail.IsValid())
+			{
+				St->RedMissileTrail->DetachAndFade();
+			}
+			GEnemyStates.Remove(Enemy);
+		}
+	}
+}
 
 ATypeceptorEnemy::ATypeceptorEnemy()
 {
@@ -15,30 +50,46 @@ ATypeceptorEnemy::ATypeceptorEnemy()
 	EnemyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("EnemyMesh"));
 	EnemyMesh->SetupAttachment(RootPivot);
 	EnemyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	EnemyMesh->PrimaryComponentTick.bCanEverTick = false;
 
 	ShieldMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldMesh"));
 	ShieldMesh->SetupAttachment(EnemyMesh);
 	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ShieldMesh->SetCastShadow(false);
 	ShieldMesh->SetVisibility(false);
+	ShieldMesh->PrimaryComponentTick.bCanEverTick = false;
 
 	ThrusterConeLeft = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThrusterConeLeft"));
 	ThrusterConeLeft->SetupAttachment(EnemyMesh);
 	ThrusterConeLeft->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThrusterConeLeft->SetCastShadow(false);
 	ThrusterConeLeft->SetVisibility(false);
+	ThrusterConeLeft->PrimaryComponentTick.bCanEverTick = false;
 
 	ThrusterConeRight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThrusterConeRight"));
 	ThrusterConeRight->SetupAttachment(EnemyMesh);
 	ThrusterConeRight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThrusterConeRight->SetCastShadow(false);
 	ThrusterConeRight->SetVisibility(false);
+	ThrusterConeRight->PrimaryComponentTick.bCanEverTick = false;
 }
 
 void ATypeceptorEnemy::BeginPlay()
 {
 	Super::BeginPlay();
 	PhaseSeed = FMath::FRandRange(0.0f, 6.28318f);
+
+	for (auto It = GEnemyStates.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+		{
+			if (It.Value().RedMissileTrail.IsValid())
+			{
+				It.Value().RedMissileTrail->DetachAndFade();
+			}
+			It.RemoveCurrent();
+		}
+	}
 }
 
 void ATypeceptorEnemy::InitializeEnemy(
@@ -58,50 +109,86 @@ void ATypeceptorEnemy::InitializeEnemy(
 	SpawnWave = static_cast<float>(InWaveNumber);
 	ParentBoss = InParentBoss;
 	bMissileInbound = false;
-
-	const TCHAR* MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_Interceptor.SM_Enemy_Interceptor");
 	RemainingStages = 1;
+
+	const FTypeceptorAssetCache& Assets = FTypeceptorAssetCache::Get();
+	UStaticMesh* ChosenMesh = Assets.EnemyInterceptorMesh;
+
+	FEnemyDogfightState& St = GEnemyStates.FindOrAdd(this);
+	St.JinkCooldown = FMath::FRandRange(3.5f, 7.5f);
+	St.JinkDir = (FMath::FRand() >= 0.5f) ? 1.0f : -1.0f;
+
+	// Dramatic cinematic squadron entrance: scream past player's wingtips from behind OR dive down out of high clouds!
+	if (InKind == ETypeceptorEnemyKind::LightInterceptor || InKind == ETypeceptorEnemyKind::HeavyGunship || InKind == ETypeceptorEnemyKind::EWJammer)
+	{
+		St.EntryProgress = 0.0f;
+		const float SideSign = (InFormationOffset.Y >= 0.0f) ? 1.0f : -1.0f;
+		if (FMath::FRand() < 0.55f)
+		{
+			// High-speed wingtip overtake fly-in from behind camera!
+			St.EntryStartOffset = FVector(-2200.0f, SideSign * FMath::FRandRange(1350.0f, 2250.0f), FMath::FRandRange(220.0f, 780.0f));
+		}
+		else
+		{
+			// Steep dive down from upper cloud deck ahead!
+			St.EntryStartOffset = InFormationOffset + FVector(5200.0f, SideSign * 1650.0f, 2800.0f);
+		}
+	}
+	else
+	{
+		St.EntryProgress = 1.0f;
+		St.EntryStartOffset = InFormationOffset;
+	}
 
 	switch (EnemyKind)
 	{
 	case ETypeceptorEnemyKind::SwarmDrone:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_SwarmDrone.SM_Enemy_SwarmDrone");
-		EnemyMesh->SetRelativeScale3D(FVector(2.05f));
-		// Kid-friendly gentle approach duration (26s in early waves, never faster than 14s!)
+		ChosenMesh = Assets.SwarmDroneMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(2.10f));
+		// Kid-friendly survival time (26s in early waves, never < 14s), while 3D flight spiral looks fast & exciting!
 		CloseDuration = FMath::Max(14.0f, 28.0f - InWaveNumber * 0.9f);
 		break;
 
 	case ETypeceptorEnemyKind::LightInterceptor:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_Interceptor.SM_Enemy_Interceptor");
-		EnemyMesh->SetRelativeScale3D(FVector(1.50f));
-		// Calm missile fire interval for elementary school pacing (starts shooting only from Wave 4+!)
+		ChosenMesh = Assets.EnemyInterceptorMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(1.55f));
 		AttackCooldown = FMath::Max(11.0f, 20.0f - InWaveNumber * 0.65f);
 		AttackTimer = FMath::FRandRange(0.0f, AttackCooldown * 0.35f);
 		break;
 
 	case ETypeceptorEnemyKind::IncomingMissile:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Missile_FoxTwo.SM_Missile_FoxTwo");
-		EnemyMesh->SetRelativeScale3D(FVector(2.00f));
-		// Plenty of time (11~14 seconds) for a 3rd-grader to spot, read, and type the 3-letter word!
+		ChosenMesh = Assets.MissileMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(2.05f));
 		CloseDuration = FMath::Max(9.5f, 14.5f - InWaveNumber * 0.30f);
+		if (GetWorld())
+		{
+			FActorSpawnParameters TrailParams;
+			TrailParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (ATypeceptorSmokeTrailFX* RedTrail = GetWorld()->SpawnActor<ATypeceptorSmokeTrailFX>(ATypeceptorSmokeTrailFX::StaticClass(), GetActorLocation(), FRotator::ZeroRotator, TrailParams))
+			{
+				RedTrail->InitializeTrail(true);
+				St.RedMissileTrail = RedTrail;
+				St.LastTrailPos = GetActorLocation();
+			}
+		}
 		break;
 
 	case ETypeceptorEnemyKind::HeavyGunship:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_HeavyGunship.SM_Enemy_HeavyGunship");
-		EnemyMesh->SetRelativeScale3D(FVector(1.50f));
+		ChosenMesh = Assets.HeavyGunshipMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(1.55f));
 		RemainingStages = 2;
 		AttackCooldown = FMath::Max(12.5f, 19.0f - InWaveNumber * 0.50f);
 		AttackTimer = AttackCooldown * 0.30f;
 		break;
 
 	case ETypeceptorEnemyKind::EWJammer:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Enemy_EWJammer.SM_Enemy_EWJammer");
-		EnemyMesh->SetRelativeScale3D(FVector(1.58f));
+		ChosenMesh = Assets.EWJammerMesh;
+		EnemyMesh->SetRelativeScale3D(FVector(1.60f));
 		AttackCooldown = 14.0f;
 		break;
 
 	case ETypeceptorEnemyKind::ArsenalBoss:
-		MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_Boss_ArsenalHull.SM_Boss_ArsenalHull");
+		ChosenMesh = Assets.BossHullMesh;
 		EnemyMesh->SetRelativeScale3D(FVector(1.25f));
 		RemainingStages = 2;
 		bCoreProtectedByParts = true;
@@ -112,69 +199,60 @@ void ATypeceptorEnemy::InitializeEnemy(
 		EnemyMesh->SetRelativeScale3D(FVector(1.05f));
 		if (InAttachSocket.ToString().Contains(TEXT("Radar")))
 		{
-			MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_BossPart_RadarTower.SM_BossPart_RadarTower");
+			ChosenMesh = Assets.BossRadarMesh;
 		}
 		else if (InAttachSocket.ToString().Contains(TEXT("MissileBay")))
 		{
-			MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_BossPart_MissileBay.SM_BossPart_MissileBay");
+			ChosenMesh = Assets.BossMissileBayMesh;
 		}
 		else
 		{
-			MeshPath = TEXT("/Game/Typeceptor/Meshes/SM_BossPart_EnginePod.SM_BossPart_EnginePod");
+			ChosenMesh = Assets.BossEngineMesh;
 		}
 		break;
 	}
 
-	if (UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, MeshPath))
+	if (ChosenMesh)
 	{
-		EnemyMesh->SetStaticMesh(LoadedMesh);
+		EnemyMesh->SetStaticMesh(ChosenMesh);
 	}
 
-	// Override incoming missile glow band to Crimson Red so player clearly distinguishes enemy missiles!
-	if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
+	if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile && Assets.MatEmissiveRed)
 	{
-		if (UMaterialInterface* RedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Meshes/M_Emissive_Red.M_Emissive_Red")))
+		if (EnemyMesh->GetNumMaterials() >= 4)
 		{
-			if (EnemyMesh->GetNumMaterials() >= 4)
-			{
-				EnemyMesh->SetMaterial(3, RedMat);
-			}
+			EnemyMesh->SetMaterial(3, Assets.MatEmissiveRed);
 		}
 	}
 
-	// Attach glowing thruster cones
-	if (UStaticMesh* AbMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_AfterburnerCone.SM_VFX_AfterburnerCone")))
+	// Attach glowing red thruster cones from preloaded cache
+	if (Assets.AfterburnerConeMesh)
 	{
-		UMaterialInterface* RedFlame = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_AfterburnerRed.M_VFX_AfterburnerRed"));
-		if (!RedFlame)
-		{
-			RedFlame = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Meshes/M_Emissive_Red.M_Emissive_Red"));
-		}
-
+		UMaterialInterface* RedFlame = Assets.MatAfterburnerRed;
 		if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 		{
-			ThrusterConeLeft->SetStaticMesh(AbMesh);
+			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Trail"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(0.55f, 0.35f, 0.35f));
+			ThrusterConeLeft->SetRelativeScale3D(FVector(0.85f, 0.42f, 0.42f));
 			if (RedFlame) ThrusterConeLeft->SetMaterial(0, RedFlame);
 			ThrusterConeLeft->SetVisibility(true);
 		}
 		else if (EnemyKind == ETypeceptorEnemyKind::SwarmDrone || (EnemyKind == ETypeceptorEnemyKind::BossSubPart && EnemyMesh->DoesSocketExist(TEXT("SOCKET_Afterburner"))))
 		{
-			ThrusterConeLeft->SetStaticMesh(AbMesh);
+			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(0.65f, 0.65f, 0.65f));
+			ThrusterConeLeft->SetRelativeScale3D(FVector(0.95f, 0.72f, 0.72f));
 			if (RedFlame) ThrusterConeLeft->SetMaterial(0, RedFlame);
 			ThrusterConeLeft->SetVisibility(true);
 		}
 		else if (EnemyMesh->DoesSocketExist(TEXT("SOCKET_Afterburner_L")))
 		{
-			ThrusterConeLeft->SetStaticMesh(AbMesh);
+			ThrusterConeLeft->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeLeft->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner_L"));
-			ThrusterConeLeft->SetRelativeScale3D(FVector(0.85f, 0.85f, 0.85f));
-			ThrusterConeRight->SetStaticMesh(AbMesh);
+			ThrusterConeLeft->SetRelativeScale3D(FVector(1.15f, 0.90f, 0.90f));
+			ThrusterConeRight->SetStaticMesh(Assets.AfterburnerConeMesh);
 			ThrusterConeRight->AttachToComponent(EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("SOCKET_Afterburner_R"));
-			ThrusterConeRight->SetRelativeScale3D(FVector(0.85f, 0.85f, 0.85f));
+			ThrusterConeRight->SetRelativeScale3D(FVector(1.15f, 0.90f, 0.90f));
 			if (RedFlame)
 			{
 				ThrusterConeLeft->SetMaterial(0, RedFlame);
@@ -185,22 +263,17 @@ void ATypeceptorEnemy::InitializeEnemy(
 		}
 	}
 
-	// Setup Heavy Gunship / Boss Hex Shield Sphere
-	if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship)
+	if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship && Assets.ShieldSphereMesh)
 	{
-		if (UStaticMesh* ShMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Typeceptor/VFX/Meshes/SM_VFX_ShieldHexSphere.SM_VFX_ShieldHexSphere")))
+		ShieldMesh->SetStaticMesh(Assets.ShieldSphereMesh);
+		ShieldMesh->SetRelativeScale3D(FVector(12.5f, 10.5f, 4.2f));
+		if (Assets.MatShieldAmber)
 		{
-			ShieldMesh->SetStaticMesh(ShMesh);
-			ShieldMesh->SetRelativeScale3D(FVector(12.5f, 10.5f, 4.2f));
-			if (UMaterialInterface* ShMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Typeceptor/Materials/M_VFX_ShieldAmber.M_VFX_ShieldAmber")))
-			{
-				ShieldMesh->SetMaterial(0, ShMat);
-			}
-			ShieldMesh->SetVisibility(true);
+			ShieldMesh->SetMaterial(0, Assets.MatShieldAmber);
 		}
+		ShieldMesh->SetVisibility(true);
 	}
 
-	// Attach BossSubPart directly onto ArsenalBoss socket!
 	if (EnemyKind == ETypeceptorEnemyKind::BossSubPart && InParentBoss && InParentBoss->EnemyMesh)
 	{
 		AttachToComponent(InParentBoss->EnemyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, InAttachSocket);
@@ -224,31 +297,44 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		return;
 	}
 
+	const float ClampedDt = FMath::Clamp(DeltaTime, 0.001f, 0.05f);
 	const float TimeScale = GM->GetEnemyTimeScale();
-	const float ScaledDt = DeltaTime * TimeScale;
+	const float ScaledDt = ClampedDt * TimeScale;
 
 	if (EmpStunRemaining > 0.0f)
 	{
-		EmpStunRemaining -= DeltaTime;
-		// Stay locked in airspace formation while stunned, slight electric jitter
+		EmpStunRemaining -= ClampedDt;
 		if (EnemyKind != ETypeceptorEnemyKind::BossSubPart)
 		{
-			SetActorLocation(PlayerJet->GetActorLocation() + FormationOffset + FVector(0.f, FMath::Sin(LifeTime * 45.f) * 18.f, 0.f));
+			SetActorLocation(PlayerJet->GetActorLocation() + FormationOffset + FVector(0.f, FMath::Sin(LifeTime * 48.f) * 24.f, FMath::Cos(LifeTime * 39.f) * 14.f));
 		}
-		LifeTime += DeltaTime;
+		LifeTime += ClampedDt;
 		return;
 	}
 
 	LifeTime += ScaledDt;
 	const FVector JetPos = PlayerJet->GetActorLocation();
+	FEnemyDogfightState& St = GEnemyStates.FindOrAdd(this);
+
+	// Dynamic enemy afterburner flicker
+	const float FlamePulse = 0.92f + 0.22f * FMath::Sin(LifeTime * 52.0f + PhaseSeed);
+	if (ThrusterConeLeft && ThrusterConeLeft->IsVisible())
+	{
+		const float BaseL = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.85f : 1.15f;
+		const float BaseR = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.42f : 0.88f;
+		ThrusterConeLeft->SetRelativeScale3D(FVector(BaseL * FlamePulse, BaseR, BaseR));
+		if (ThrusterConeRight && ThrusterConeRight->IsVisible())
+		{
+			ThrusterConeRight->SetRelativeScale3D(FVector(BaseL * FlamePulse, BaseR, BaseR));
+		}
+	}
 
 	if (EnemyKind == ETypeceptorEnemyKind::BossSubPart)
 	{
-		// Sub-parts ride directly on Boss parent sockets; check missile bay periodic fire
 		if (AssignedWord.Len() > 0 && !bMissileInbound && GetName().Contains(TEXT("MissileBay")))
 		{
 			AttackTimer += ScaledDt;
-			if (AttackTimer >= 8.5f)
+			if (AttackTimer >= 9.0f)
 			{
 				AttackTimer = 0.0f;
 				GM->SpawnEnemyIncomingMissile(GetActorLocation() + FVector(0.f, 0.f, 120.f));
@@ -260,12 +346,28 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 	if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 	{
 		ApproachProgress += ScaledDt / FMath::Max(1.5f, CloseDuration);
-		const FVector CurrentWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(120.0f, 0.0f, 35.0f), FMath::Clamp(ApproachProgress, 0.0f, 1.0f));
+		const float T = FMath::Clamp(ApproachProgress, 0.0f, 1.0f);
+		const float CorkscrewFade = 1.0f - T * 0.75f;
+		const FVector SpiralWeave(
+			0.0f,
+			FMath::Cos(LifeTime * 3.8f + PhaseSeed) * 190.0f * CorkscrewFade,
+			FMath::Sin(LifeTime * 3.8f + PhaseSeed) * 115.0f * CorkscrewFade);
+
+		const FVector CurrentWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(120.0f, 0.0f, 35.0f), T) + SpiralWeave;
 		const FVector DirToJet = (JetPos - CurrentWorld).GetSafeNormal();
-		SetActorLocationAndRotation(CurrentWorld, DirToJet.Rotation());
+		FRotator MisRot = DirToJet.Rotation();
+		MisRot.Roll = LifeTime * 540.0f;
+		SetActorLocationAndRotation(CurrentWorld, MisRot);
+
+		if (St.RedMissileTrail.IsValid() && FVector::DistSquared(CurrentWorld, St.LastTrailPos) >= FMath::Square(320.0f))
+		{
+			St.LastTrailPos = CurrentWorld;
+			St.RedMissileTrail->PushSamplePoint(CurrentWorld);
+		}
 
 		if (ApproachProgress >= 1.0f && !bMissileInbound)
 		{
+			CleanupEnemyTrail(this);
 			GM->HandleEnemyReachedPlayer(this, 10.0f);
 		}
 		return;
@@ -274,14 +376,15 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 	if (EnemyKind == ETypeceptorEnemyKind::SwarmDrone)
 	{
 		ApproachProgress += ScaledDt / FMath::Max(8.0f, CloseDuration);
-		const float SwirlY = FMath::Sin(LifeTime * 1.4f + PhaseSeed) * 220.0f * (1.0f - ApproachProgress * 0.6f);
-		const float SwirlZ = FMath::Cos(LifeTime * 1.1f + PhaseSeed) * 110.0f * (1.0f - ApproachProgress * 0.6f);
-		const FVector TargetWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(260.0f, 0.0f, 50.0f), FMath::Clamp(ApproachProgress, 0.0f, 1.0f))
+		const float T = FMath::Clamp(ApproachProgress, 0.0f, 1.0f);
+		const float SwirlY = FMath::Sin(LifeTime * 2.35f + PhaseSeed) * 440.0f * (1.0f - T * 0.55f);
+		const float SwirlZ = FMath::Cos(LifeTime * 1.85f + PhaseSeed) * 210.0f * (1.0f - T * 0.55f);
+		const FVector TargetWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(260.0f, 0.0f, 50.0f), T)
 			+ FVector(0.0f, SwirlY, SwirlZ);
 
 		const FVector MoveDir = (JetPos - TargetWorld).GetSafeNormal();
 		FRotator DroneRot = MoveDir.Rotation();
-		DroneRot.Roll = FMath::Cos(LifeTime * 1.4f + PhaseSeed) * 18.0f;
+		DroneRot.Roll = FMath::Cos(LifeTime * 2.35f + PhaseSeed) * 48.0f;
 		SetActorLocationAndRotation(TargetWorld, DroneRot);
 
 		if (ApproachProgress >= 1.0f && !bMissileInbound)
@@ -291,21 +394,97 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		return;
 	}
 
-	// Dogfight formation aircraft fly calmly ahead along +X with gentle motion so young learners can read words comfortably!
-	const float AmpY = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 180.0f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 150.0f : 210.0f);
-	const float AmpZ = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 65.0f : 80.0f;
-	const float Freq = (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 0.28f : (EnemyKind == ETypeceptorEnemyKind::HeavyGunship ? 0.40f : 0.55f);
+	// Thrilling High-G Dogfight Figure-8 & Banking Weaves!
+	// Keeps aircraft well inside the forward camera frustum while giving dramatic roll, pitch & evasive snap-rolls!
+	float AmpY = 580.0f;
+	float AmpZ = 215.0f;
+	float AmpX = 320.0f;
+	float Freq = 1.05f;
+	float MaxBankDeg = 48.0f;
 
-	const float OffsetY = FMath::Sin(LifeTime * Freq + PhaseSeed) * AmpY;
-	const float OffsetZ = FMath::Cos(LifeTime * Freq * 0.8f + PhaseSeed) * AmpZ;
-	const float OffsetX = FMath::Sin(LifeTime * Freq * 0.5f + PhaseSeed) * 110.0f;
+	if (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss)
+	{
+		AmpY = 310.0f;
+		AmpZ = 110.0f;
+		AmpX = 160.0f;
+		Freq = 0.36f;
+		MaxBankDeg = 12.0f;
+	}
+	else if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship)
+	{
+		AmpY = 440.0f;
+		AmpZ = 165.0f;
+		AmpX = 240.0f;
+		Freq = 0.72f;
+		MaxBankDeg = 32.0f;
+	}
+	else if (EnemyKind == ETypeceptorEnemyKind::EWJammer)
+	{
+		AmpY = 520.0f;
+		AmpZ = 185.0f;
+		AmpX = 260.0f;
+		Freq = 0.88f;
+		MaxBankDeg = 38.0f;
+	}
 
-	const FVector DesiredPos = JetPos + FormationOffset + FVector(OffsetX, OffsetY, OffsetZ);
-	const float BankRoll = FMath::Cos(LifeTime * Freq + PhaseSeed) * ((EnemyKind == ETypeceptorEnemyKind::ArsenalBoss) ? 6.0f : 15.0f);
-	const float PitchAngle = -FMath::Sin(LifeTime * Freq * 0.8f + PhaseSeed) * 3.5f;
-	SetActorLocationAndRotation(DesiredPos, FRotator(PitchAngle, 0.0f, BankRoll));
+	const float TPhase = LifeTime * Freq + PhaseSeed;
+	const float OffsetY = FMath::Sin(TPhase) * AmpY + FMath::Sin(TPhase * 2.1f) * (AmpY * 0.22f);
+	const float OffsetZ = FMath::Sin(TPhase * 1.65f + 0.7f) * AmpZ;
+	const float OffsetX = FMath::Cos(TPhase * 0.85f) * AmpX;
+	const FVector LocalOffset(OffsetX, OffsetY, OffsetZ);
 
-	// Waves 1-3 are completely missile-free warm-up stages! Enemy missiles only start gently from Wave 4+!
+	FVector LocalVel = FVector::ZeroVector;
+	if (St.bHasPrevOffset && ScaledDt > 0.0005f)
+	{
+		LocalVel = (LocalOffset - St.PrevLocalOffset) / ScaledDt;
+	}
+	St.PrevLocalOffset = LocalOffset;
+	St.bHasPrevOffset = true;
+
+	float BankRoll = FMath::Clamp(LocalVel.Y * 0.072f, -MaxBankDeg, MaxBankDeg);
+	const float PitchAngle = FMath::Clamp(LocalVel.Z * 0.036f, -15.0f, 16.0f);
+	const float YawAngle = FMath::Clamp(LocalVel.Y * 0.018f, -13.0f, 13.0f);
+
+	// Periodic tactical 360-degree evasive aileron jink on agile LightInterceptors!
+	if (EnemyKind == ETypeceptorEnemyKind::LightInterceptor)
+	{
+		if (St.JinkRollAlpha >= 0.0f)
+		{
+			St.JinkRollAlpha += ScaledDt * 2.15f;
+			if (St.JinkRollAlpha >= 1.0f)
+			{
+				St.JinkRollAlpha = -1.0f;
+				St.JinkCooldown = FMath::FRandRange(4.8f, 8.2f);
+				St.JinkDir = -St.JinkDir;
+			}
+			else
+			{
+				BankRoll += FMath::InterpEaseInOut(0.0f, 1.0f, St.JinkRollAlpha, 2.0f) * 360.0f * St.JinkDir;
+			}
+		}
+		else
+		{
+			St.JinkCooldown -= ScaledDt;
+			if (St.JinkCooldown <= 0.0f)
+			{
+				St.JinkRollAlpha = 0.0f;
+			}
+		}
+	}
+
+	// Smooth cinematic squadron fly-in interpolation into combat formation!
+	FVector ActiveFormation = FormationOffset;
+	if (St.EntryProgress < 1.0f)
+	{
+		St.EntryProgress = FMath::Min(1.0f, St.EntryProgress + ScaledDt * 1.15f);
+		const float EaseT = FMath::InterpEaseOut(0.0f, 1.0f, St.EntryProgress, 2.4f);
+		ActiveFormation = FMath::Lerp(St.EntryStartOffset, FormationOffset, EaseT);
+	}
+
+	const FVector DesiredPos = JetPos + ActiveFormation + LocalOffset;
+	SetActorLocationAndRotation(DesiredPos, FRotator(PitchAngle, YawAngle, BankRoll));
+
+	// Waves 1-3 remain missile-free warm-up stages for elementary school learners!
 	if (!bMissileInbound && SpawnWave >= 4.0f && (EnemyKind == ETypeceptorEnemyKind::LightInterceptor || EnemyKind == ETypeceptorEnemyKind::HeavyGunship || EnemyKind == ETypeceptorEnemyKind::ArsenalBoss))
 	{
 		AttackTimer += ScaledDt;
@@ -329,7 +508,6 @@ bool ATypeceptorEnemy::ReceiveMissileImpact(const FVector& ImpactPoint)
 
 	if (RemainingStages > 0)
 	{
-		// Shield / Stage broken, refresh next stage word immediately!
 		bMissileInbound = false;
 		if (ShieldMesh)
 		{
@@ -342,7 +520,6 @@ bool ATypeceptorEnemy::ReceiveMissileImpact(const FVector& ImpactPoint)
 		return false;
 	}
 
-	// Notify parent ArsenalBoss if a modular hardpoint was destroyed!
 	if (EnemyKind == ETypeceptorEnemyKind::BossSubPart && ParentBoss.IsValid())
 	{
 		ATypeceptorEnemy* Boss = ParentBoss.Get();
@@ -357,6 +534,7 @@ bool ATypeceptorEnemy::ReceiveMissileImpact(const FVector& ImpactPoint)
 		}
 	}
 
+	CleanupEnemyTrail(this);
 	if (GM)
 	{
 		GM->NotifyEnemyDestroyed(this, ImpactPoint);

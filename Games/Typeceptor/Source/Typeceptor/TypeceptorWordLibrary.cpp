@@ -9,6 +9,7 @@ namespace
 	TArray<FTypeceptorWordEntry> GTier1Words;
 	TArray<FTypeceptorWordEntry> GTier2Words;
 	TArray<FTypeceptorWordEntry> GTier3Words;
+	TArray<FString> GRecentLowerWords;
 	bool bGLoadedOnce = false;
 
 	FString ExtractPureAlphaPreservingCase(const FString& Raw)
@@ -186,16 +187,33 @@ FTypeceptorWordEntry FTypeceptorWordLibrary::PickUniqueWordEntry(
 	}
 
 	const TArray<const TArray<FTypeceptorWordEntry>*> SearchOrder = { PrimaryPool, &GTier1Words, &GTier2Words, &GTier3Words };
-	for (const TArray<FTypeceptorWordEntry>* Pool : SearchOrder)
+
+	// Pass 1: Prefer words that are neither on-screen NOR in the last 36 recently practiced words (true spaced repetition!)
+	// Pass 2: Fall back to any word not currently on screen
+	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		if (!Pool || Pool->Num() == 0) continue;
-		const int32 N = Pool->Num();
-		const int32 StartIdx = FMath::RandRange(0, N - 1);
-		for (int32 Offset = 0; Offset < N; ++Offset)
+		for (const TArray<FTypeceptorWordEntry>* Pool : SearchOrder)
 		{
-			const FTypeceptorWordEntry& Cand = (*Pool)[(StartIdx + Offset) % N];
-			if (!ActiveLowerWords.Contains(Cand.Word.ToLower()))
+			if (!Pool || Pool->Num() == 0) continue;
+			const int32 N = Pool->Num();
+			const int32 StartIdx = FMath::RandRange(0, N - 1);
+			for (int32 Offset = 0; Offset < N; ++Offset)
 			{
+				const FTypeceptorWordEntry& Cand = (*Pool)[(StartIdx + Offset) % N];
+				const FString Lower = Cand.Word.ToLower();
+				if (ActiveLowerWords.Contains(Lower))
+				{
+					continue;
+				}
+				if (Pass == 0 && GRecentLowerWords.Contains(Lower))
+				{
+					continue;
+				}
+				GRecentLowerWords.Add(Lower);
+				if (GRecentLowerWords.Num() > 36)
+				{
+					GRecentLowerWords.RemoveAt(0);
+				}
 				return Cand;
 			}
 		}
@@ -207,40 +225,44 @@ FTypeceptorWordEntry FTypeceptorWordLibrary::PickUniqueWordEntry(
 const TArray<FTypeceptorUpgradeDef>& FTypeceptorWordLibrary::GetAllUpgrades()
 {
 	static TArray<FTypeceptorUpgradeDef> Catalog;
-	if (Catalog.Num() == 0)
+	static int32 BuiltVersion = 0;
+	if (BuiltVersion != 4 || Catalog.Num() == 0)
 	{
+		BuiltVersion = 4;
+		Catalog.Reset();
+
 		const FLinearColor ColBarrage(0.15f, 0.82f, 1.00f, 1.0f);
 		const FLinearColor ColHE(1.00f, 0.42f, 0.14f, 1.0f);
 		const FLinearColor ColDefense(1.00f, 0.72f, 0.12f, 1.0f);
 		const FLinearColor ColOverdrive(0.75f, 0.36f, 1.00f, 1.0f);
 
-		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("双联装副弹"), TEXT("齐射弹幕"),
-			TEXT("打掉 5 字母以上单词，自动免费多射 1 枚追踪导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("蜂巢微弹舱"), TEXT("齐射弹幕"),
-			TEXT("连续发射 3 次导弹，第 3 次自动多射 1 枚副弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
-		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("全弹大扩容"), TEXT("齐射弹幕"),
-			TEXT("salvo 全弹齐射多发射 4 枚导弹，能量消耗减少 15"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::TwinPylonLink, TEXT("双联装追踪弹"), TEXT("【弹幕齐射型】"),
+			TEXT("拼出 5 个字母以上的单词时，自动免费多发射 1 枚追踪导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::HiveMicroPod, TEXT("蜂巢微型弹舱"), TEXT("【弹幕齐射型】"),
+			TEXT("每连续发射 3 次导弹，第 3 次自动齐射多打 1 枚副弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Barrage.T_Icon_Build_Barrage"), ColBarrage });
+		Catalog.Add({ ETypeceptorUpgradeId::SalvoExpansion, TEXT("全弹发射扩容"), TEXT("【弹幕齐射型】"),
+			TEXT("释放【全齐射】大招时多打 4 枚导弹，且能量消耗减少 15 点！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"), ColBarrage });
 
-		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("高爆震荡弹"), TEXT("高爆火力"),
-			TEXT("导弹爆炸冲击波会让周围敌机暂停定身 2.5 秒！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("首字母共鸣"), TEXT("高爆火力"),
-			TEXT("连续打两个首字母相同的单词，额外奖励 +20 能量！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
-		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("超音速推进"), TEXT("高爆火力"),
-			TEXT("我方导弹飞行速度与转弯追踪性能提升 75%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::HEFragWarhead, TEXT("高爆电磁震荡弹"), TEXT("【重装高爆型】"),
+			TEXT("导弹命中爆炸产生电磁冲击波，把周围敌机定身 2.5 秒！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::InitialResonance, TEXT("同首字母充能"), TEXT("【重装高爆型】"),
+			TEXT("连续击中两个首字母相同的单词，额外奖励 20 点大招能量！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
+		Catalog.Add({ ETypeceptorUpgradeId::SupersonicBooster, TEXT("超音速火箭引擎"), TEXT("【重装高爆型】"),
+			TEXT("我方追踪导弹飞行速度与大角度转弯机动性能提升 75%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_HighExplosive.T_Icon_Build_HighExplosive"), ColHE });
 
-		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("自动激光防空"), TEXT("近防护盾"),
-			TEXT("每正确敲击 12 个字母，机背激光自动打爆 1 枚来袭导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("强化能量护盾"), TEXT("近防护盾"),
-			TEXT("战机最大护盾 +30，并且每一关开始自动回复 +30 护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColDefense });
-		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("热诱护盾充能"), TEXT("近防护盾"),
-			TEXT("释放 flare 热诱弹时，每拦截一枚导弹回复 +12 护盾"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::LaserCIWS, TEXT("机背自动激光炮"), TEXT("【近防装甲型】"),
+			TEXT("每正确敲击 12 个字母，自动发射激光打爆 1 枚来袭导弹！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_CIWSDefense.T_Icon_Build_CIWSDefense"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::ReactiveAegis, TEXT("重型能量护盾"), TEXT("【近防装甲型】"),
+			TEXT("战机护盾上限增加 30 点，并且每过一关自动回复 30 点护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"), ColDefense });
+		Catalog.Add({ ETypeceptorUpgradeId::FlareSiphon, TEXT("热诱弹吸收护盾"), TEXT("【近防装甲型】"),
+			TEXT("释放【热诱弹】时，每拦截 1 枚来袭导弹自动回复 12 点护盾！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Flare.T_Icon_Skill_Flare"), ColDefense });
 
-		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("能量加速充能"), TEXT("极速过载"),
-			TEXT("每次发射导弹获得的技能大招能量提升 +45%！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("僚机火力支援"), TEXT("极速过载"),
-			TEXT("每过 12 秒僚机自动帮你发射 1 枚导弹支援！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
-		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("连击保护罩"), TEXT("极速过载"),
-			TEXT("每关增加 +2 次按错空格不断连击的保护机会！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::AfterburnerOverclock, TEXT("加力涡轮充能"), TEXT("【王牌机动型】"),
+			TEXT("每次发射导弹获得的技能能量提升 45%，更快释放强力大招！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::FCSPreReader, TEXT("王牌僚机支援"), TEXT("【王牌机动型】"),
+			TEXT("每过 12 秒呼叫僚机进场，免费帮你朗读并击落 1 架敌机！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
+		Catalog.Add({ ETypeceptorUpgradeId::FaultStabilizer, TEXT("连击失误保护罩"), TEXT("【王牌机动型】"),
+			TEXT("每一关额外获得 2 次按错空格不断连击的护航保护机会！"), TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Build_Overdrive.T_Icon_Build_Overdrive"), ColOverdrive });
 	}
 	return Catalog;
 }

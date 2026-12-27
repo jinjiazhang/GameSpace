@@ -1,6 +1,8 @@
 #include "TypeceptorHUD.h"
 #include "TypeceptorGameMode.h"
+#include "TypeceptorJetPawn.h"
 #include "TypeceptorEnemy.h"
+#include "TypeceptorWordLibrary.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
@@ -11,6 +13,60 @@
 #include "Rendering/SlateRenderer.h"
 #include "Fonts/FontMeasure.h"
 
+namespace
+{
+	/**
+	 * External HUD smoothing & cockpit VFX state (keeps ATypeceptorHUD UCLASS binary layout 100% unchanged for Live Coding!).
+	 */
+	struct FKillConfirmBurst
+	{
+		FVector2D ScreenPos = FVector2D::ZeroVector;
+		float Age = 0.0f;
+	};
+
+	TMap<TWeakObjectPtr<ATypeceptorEnemy>, FVector2D> GSmoothedPlateCenters;
+	TMap<TWeakObjectPtr<ATypeceptorEnemy>, FVector2D> GLastKnownScreenPos;
+	TArray<FKillConfirmBurst> GKillBursts;
+	double GLastHudTime = 0.0;
+	int32 GLastSeenKills = 0;
+
+	bool IsAsciiNumTokenChar(TCHAR Ch)
+	{
+		return (Ch >= TEXT('0') && Ch <= TEXT('9')) || Ch == TEXT('.') || Ch == TEXT('%') || Ch == TEXT('+');
+	}
+
+	TArray<FString> WrapChineseDescription(const FString& Text, int32 MaxCharsPerLine)
+	{
+		TArray<FString> Lines;
+		int32 Cursor = 0;
+		const int32 TotalLen = Text.Len();
+		while (Cursor < TotalLen)
+		{
+			int32 Take = FMath::Min(MaxCharsPerLine, TotalLen - Cursor);
+			// Never split multi-digit numbers/percentages like "45%" or "2.5" across a line break!
+			if (Cursor + Take < TotalLen && IsAsciiNumTokenChar(Text[Cursor + Take - 1]) && IsAsciiNumTokenChar(Text[Cursor + Take]))
+			{
+				int32 Backstep = Take - 1;
+				while (Backstep > 4 && IsAsciiNumTokenChar(Text[Cursor + Backstep - 1]))
+				{
+					Backstep--;
+				}
+				if (Backstep > 4)
+				{
+					Take = Backstep;
+				}
+			}
+			FString Line = Text.Mid(Cursor, Take).TrimStartAndEnd();
+			if (!Line.IsEmpty())
+			{
+				Lines.Add(Line);
+			}
+			Cursor += Take;
+		}
+		return Lines;
+	}
+}
+
 ATypeceptorHUD::ATypeceptorHUD()
 {
 }
@@ -18,6 +74,12 @@ ATypeceptorHUD::ATypeceptorHUD()
 void ATypeceptorHUD::BeginPlay()
 {
 	Super::BeginPlay();
+
+	GSmoothedPlateCenters.Empty();
+	GLastKnownScreenPos.Empty();
+	GKillBursts.Empty();
+	GLastHudTime = FPlatformTime::Seconds();
+	GLastSeenKills = 0;
 
 	// Composite Roboto includes RobotoBold for crisp lowercase a-z AND DroidSansFallback for Simplified Chinese!
 	VectorFontObject = LoadObject<UFont>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
@@ -37,6 +99,18 @@ void ATypeceptorHUD::BeginPlay()
 	TexIconFocus  = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Focus.T_Icon_Skill_Focus"));
 	TexIconRepair = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Repair.T_Icon_Skill_Repair"));
 	TexIconSalvo  = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Typeceptor/UI/Icons/T_Icon_Skill_Salvo.T_Icon_Skill_Salvo"));
+
+	// Pre-cache all upgrade icons at BeginPlay so opening the Upgrade Overlay has zero LoadObject delay!
+	for (const FTypeceptorUpgradeDef& Def : FTypeceptorWordLibrary::GetAllUpgrades())
+	{
+		if (!Def.IconAssetPath.IsEmpty() && !CachedIconMap.Contains(Def.IconAssetPath))
+		{
+			if (UTexture2D* Tex = LoadObject<UTexture2D>(nullptr, *Def.IconAssetPath))
+			{
+				CachedIconMap.Add(Def.IconAssetPath, Tex);
+			}
+		}
+	}
 }
 
 bool ATypeceptorHUD::HandleMouseClick(const FVector2D& ScreenPos)
@@ -105,6 +179,10 @@ void ATypeceptorHUD::DrawHUD()
 	ATypeceptorGameMode* GM = GetWorld()->GetAuthGameMode<ATypeceptorGameMode>();
 	if (!GM) return;
 
+	const double NowSec = FPlatformTime::Seconds();
+	const float HudDt = FMath::Clamp(static_cast<float>(NowSec - GLastHudTime), 0.002f, 0.05f);
+	GLastHudTime = NowSec;
+
 	const float W = Canvas->ClipX;
 	const float H = Canvas->ClipY;
 	UiScale = FMath::Clamp(W / 1440.0f, 0.88f, 1.45f);
@@ -121,6 +199,65 @@ void ATypeceptorHUD::DrawHUD()
 		}
 	}
 
+	// Immersive Fighter Cockpit HUD Overlay (Dynamic Banking Horizon Ladder + Peripheral Supersonic Speed Streaks!)
+	if (GM->GetGamePhase() == ETypeceptorGamePhase::Combat)
+	{
+		ATypeceptorJetPawn* Jet = GM->GetPlayerJet();
+		const float RollDeg = Jet ? Jet->GetCurrentVisualRollDeg() : 0.0f;
+		const float BankRad = FMath::DegreesToRadians(-RollDeg * 0.45f);
+		const float CosR = FMath::Cos(BankRad);
+		const float SinR = FMath::Sin(BankRad);
+		const FVector2D ScreenMid(W * 0.5f, H * 0.49f);
+
+		// Subtle translucent cyan fighter pitch/roll horizon bars on left & right wings of HUD
+		const FColor HorizonCol = FLinearColor(0.18f, 0.90f, 1.0f, 0.28f).ToFColor(true);
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			const FVector2D P0(Side * 310.f * UiScale, 0.f);
+			const FVector2D P1(Side * 395.f * UiScale, 0.f);
+			const FVector2D P2(Side * 310.f * UiScale, 16.f * UiScale);
+			auto RotPt = [&](const FVector2D& P)
+			{
+				return FVector2D(ScreenMid.X + P.X * CosR - P.Y * SinR, ScreenMid.Y + P.X * SinR + P.Y * CosR);
+			};
+			const FVector2D A = RotPt(P0), B = RotPt(P1), C = RotPt(P2);
+			Draw2DLine(A.X, A.Y, B.X, B.Y, HorizonCol);
+			Draw2DLine(A.X, A.Y, C.X, C.Y, HorizonCol);
+		}
+
+		// Peripheral radial Mach speed ticks along outer screen edges during high-G / high-combo / focus overdrive!
+		const float SpeedIntensity = FMath::Clamp(GM->GetComboCount() / 10.0f + (GM->GetFocusRemaining() > 0.f ? 0.6f : 0.22f) + FMath::Abs(RollDeg) / 70.0f, 0.18f, 1.0f);
+		const float TimeSec = GetWorld()->GetTimeSeconds();
+		for (int32 i = 0; i < 16; ++i)
+		{
+			const float Angle = (i / 16.0f) * PI * 2.0f + FMath::Sin(TimeSec * 0.5f + i) * 0.04f;
+			const FVector2D Dir(FMath::Cos(Angle), FMath::Sin(Angle) * 0.68f);
+			const float Cycle = FMath::Fmod(TimeSec * (2.6f + SpeedIntensity * 2.2f) + i * 0.37f, 1.0f);
+			const float R0 = FMath::Lerp(W * 0.34f, W * 0.52f, Cycle);
+			const float R1 = R0 + (34.0f + SpeedIntensity * 58.0f) * UiScale;
+			const FLinearColor StreakCol(0.30f, 0.94f, 1.0f, (1.0f - Cycle) * 0.24f * SpeedIntensity);
+			Draw2DLine(ScreenMid.X + Dir.X * R0, ScreenMid.Y + Dir.Y * R0,
+				ScreenMid.X + Dir.X * R1, ScreenMid.Y + Dir.Y * R1, StreakCol.ToFColor(true));
+		}
+
+		// Cockpit Mach & G-Load mini telemetry pods on far left/right HUD wing
+		const float MachVal = 1.85f + SpeedIntensity * 0.95f;
+		const float GLoad = 1.0f + FMath::Abs(RollDeg) * 0.14f;
+		const FString MachStr = FString::Printf(TEXT("马赫 %.2f M"), MachVal);
+		const FString GStr = FString::Printf(TEXT("过载 %.1f G"), GLoad);
+		const FVector2D MachSz = MeasureVectorText(MachStr, 12, 0.f, false);
+		const FVector2D GSz = MeasureVectorText(GStr, 12, 0.f, false);
+
+		DrawBoxWithBorder(18.f * UiScale, H * 0.475f - 6.f * UiScale, MachSz.X + 22.f * UiScale, MachSz.Y + 12.f * UiScale,
+			FLinearColor(0.01f, 0.04f, 0.09f, 0.80f), FLinearColor(0.18f, 0.88f, 1.0f, 0.72f), 1.5f);
+		DrawVectorText(MachStr, 29.f * UiScale, H * 0.475f, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
+
+		const float GBoxW = GSz.X + 22.f * UiScale;
+		DrawBoxWithBorder(W - GBoxW - 18.f * UiScale, H * 0.475f - 6.f * UiScale, GBoxW, GSz.Y + 12.f * UiScale,
+			FLinearColor(0.01f, 0.04f, 0.09f, 0.80f), FLinearColor(0.18f, 0.88f, 1.0f, 0.72f), 1.5f);
+		DrawVectorText(GStr, W - GBoxW - 7.f * UiScale, H * 0.475f, 12, FLinearColor(0.45f, 0.96f, 1.0f, 0.96f), true, 0.f, false);
+	}
+
 	DrawTopTelemetryBar(GM, W, H);
 
 	if (GM->GetGamePhase() == ETypeceptorGamePhase::Combat)
@@ -134,6 +271,27 @@ void ATypeceptorHUD::DrawHUD()
 	else if (GM->GetGamePhase() == ETypeceptorGamePhase::GameOver)
 	{
 		DrawDebriefingOverlay(GM, W, H, MousePos, bHasMouse);
+	}
+
+	// Render expanding hit-confirm kill markers when enemies explode!
+	for (int32 i = GKillBursts.Num() - 1; i >= 0; --i)
+	{
+		GKillBursts[i].Age += HudDt;
+		if (GKillBursts[i].Age >= 0.65f)
+		{
+			GKillBursts.RemoveAt(i);
+			continue;
+		}
+		const float T = GKillBursts[i].Age / 0.65f;
+		const float Alpha = 1.0f - T;
+		const float Rad = FMath::Lerp(16.0f, 64.0f, FMath::Sqrt(T)) * UiScale;
+		const FVector2D C = GKillBursts[i].ScreenPos;
+		const FColor HitCol = FLinearColor(1.0f, 0.78f, 0.22f, Alpha).ToFColor(true);
+		Draw2DLine(C.X - Rad, C.Y - Rad, C.X - Rad * 0.35f, C.Y - Rad * 0.35f, HitCol);
+		Draw2DLine(C.X + Rad, C.Y - Rad, C.X + Rad * 0.35f, C.Y - Rad * 0.35f, HitCol);
+		Draw2DLine(C.X - Rad, C.Y + Rad, C.X - Rad * 0.35f, C.Y + Rad * 0.35f, HitCol);
+		Draw2DLine(C.X + Rad, C.Y + Rad, C.X + Rad * 0.35f, C.Y + Rad * 0.35f, HitCol);
+		DrawVectorText(TEXT("击落！"), C.X - 22.f * UiScale, C.Y - Rad - 20.f * UiScale, 14, FLinearColor(1.0f, 0.88f, 0.30f, Alpha), true, 0.f, false);
 	}
 
 	DrawBottomFireControlDeck(GM, W, H, MousePos, bHasMouse);
@@ -154,7 +312,7 @@ void ATypeceptorHUD::DrawHUD()
 void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float H)
 {
 	const float Pad = 20.0f * UiScale;
-	const float PanelW = 315.0f * UiScale;
+	const float PanelW = 325.0f * UiScale;
 	const float PanelH = 78.0f * UiScale;
 
 	DrawBoxWithBorder(Pad, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
@@ -170,19 +328,28 @@ void ATypeceptorHUD::DrawTopTelemetryBar(ATypeceptorGameMode* GM, float W, float
 	DrawRect(FLinearColor(0.08f, 0.12f, 0.18f, 0.9f), Pad + 14.f, 74.f * UiScale, PanelW - 28.f, 9.f * UiScale);
 	DrawRect(FLinearColor(0.10f, 0.88f, 1.0f), Pad + 14.f, 74.f * UiScale, (PanelW - 28.f) * EnPct, 9.f * UiScale);
 
+	const int32 Cleared = GM->GetWaveClearedCount();
+	const int32 Quota = FMath::Max(1, GM->GetWaveTotalQuota());
+	const FString BiomeStr = GM->GetCurrentBiomeName();
 	const FString WaveStr = (GM->GetCurrentWave() % 5 == 0 && GM->GetCurrentWave() > 0)
-		? FString::Printf(TEXT("第 %d 关 [空中母舰 Boss]   |   得分 %d"), GM->GetCurrentWave(), GM->GetScore())
-		: FString::Printf(TEXT("第 %d 关   |   得分 %d"), GM->GetCurrentWave(), GM->GetScore());
-	const FVector2D WaveSz = MeasureVectorText(WaveStr, 17, 0.5f, false);
-	DrawBoxWithBorder(W * 0.5f - WaveSz.X * 0.5f - 26.f, 16.f, WaveSz.X + 52.f, WaveSz.Y + 20.f,
-		FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
-	DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, 25.f, 17, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.5f, false);
+		? FString::Printf(TEXT("第 %d 关 【%s · 母舰决战】  |  进度 %d / %d  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore())
+		: FString::Printf(TEXT("第 %d 关 【%s】  |  本关敌机 %d / %d 架  |  得分 %d"), GM->GetCurrentWave(), *BiomeStr, Cleared, Quota, GM->GetScore());
+	const FVector2D WaveSz = MeasureVectorText(WaveStr, 15, 0.4f, false);
+	const float MidBoxW = WaveSz.X + 48.f;
+	const float MidBoxX = W * 0.5f - MidBoxW * 0.5f;
+	DrawBoxWithBorder(MidBoxX, 16.f, MidBoxW, WaveSz.Y + 28.f,
+		FLinearColor(0.01f, 0.04f, 0.08f, 0.90f), FLinearColor(0.20f, 0.90f, 1.0f, 0.85f), 2.0f);
+	DrawVectorText(WaveStr, W * 0.5f - WaveSz.X * 0.5f, 22.f, 15, FLinearColor(0.94f, 0.98f, 1.0f), true, 0.4f, false);
+
+	const float WavePct = FMath::Clamp(static_cast<float>(Cleared) / static_cast<float>(Quota), 0.0f, 1.0f);
+	DrawRect(FLinearColor(0.08f, 0.14f, 0.22f, 0.9f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, MidBoxW - 32.f, 6.f * UiScale);
+	DrawRect(FLinearColor(0.22f, 0.96f, 0.72f, 1.0f), MidBoxX + 16.f, 22.f + WaveSz.Y + 7.f, (MidBoxW - 32.f) * WavePct, 6.f * UiScale);
 
 	const float RX = W - PanelW - Pad;
 	DrawBoxWithBorder(RX, 16.f, PanelW, PanelH, FLinearColor(0.01f, 0.04f, 0.08f, 0.88f), FLinearColor(0.15f, 0.80f, 1.0f, 0.80f), 2.0f);
-	DrawVectorText(FString::Printf(TEXT("打字速度: %.0f WPM   准确率: %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 14.f, 23.f, 14, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
+	DrawVectorText(FString::Printf(TEXT("打字速度: %.0f 词/分   准确率: %.0f%%"), GM->GetLiveWPM(), GM->GetAccuracyPercent()), RX + 14.f, 23.f, 13, FLinearColor(0.25f, 1.0f, 0.72f), true, 0.f, false);
 	const FLinearColor ComboCol = (GM->GetComboCount() >= 5) ? FLinearColor(1.0f, 0.78f, 0.15f) : FLinearColor(0.84f, 0.93f, 1.0f);
-	DrawVectorText(FString::Printf(TEXT("连击: x%d   |   已消灭: %d"), GM->GetComboCount(), GM->GetTotalKills()), RX + 14.f, 52.f * UiScale, 14, ComboCol, true, 0.f, false);
+	DrawVectorText(FString::Printf(TEXT("连击: x%d   |   已击落: %d 架"), GM->GetComboCount(), GM->GetTotalKills()), RX + 14.f, 52.f * UiScale, 14, ComboCol, true, 0.f, false);
 }
 
 void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse)
@@ -190,9 +357,28 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 	APlayerController* PC = GetOwningPlayerController();
 	if (!PC) return;
 
+	// Spawn a kill-confirm HUD burst whenever an enemy was just destroyed!
+	for (auto It = GLastKnownScreenPos.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+		{
+			if (GM->GetTotalKills() > GLastSeenKills)
+			{
+				GKillBursts.Add({ It.Value(), 0.0f });
+			}
+			It.RemoveCurrent();
+		}
+	}
+	GLastSeenKills = GM->GetTotalKills();
+	for (auto It = GSmoothedPlateCenters.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid()) It.RemoveCurrent();
+	}
+
 	const bool bJammed = GM->IsEWJammerActive();
 	const FString& Buffer = GM->GetInputBuffer();
 	const float Pulse = 0.5f + 0.5f * FMath::Sin(GetWorld()->GetTimeSeconds() * 12.0f);
+	const float SmoothDt = FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.002f, 0.05f);
 
 	struct FProjectedEnemyHud
 	{
@@ -216,6 +402,11 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		FVector2D BodyScreen, AnchorScreen;
 		const bool bProjBody = PC->ProjectWorldLocationToScreen(Enemy->GetActorLocation(), BodyScreen, true);
 		PC->ProjectWorldLocationToScreen(Enemy->GetHudWorldAnchor(), AnchorScreen, true);
+
+		if (bProjBody)
+		{
+			GLastKnownScreenPos.Add(Enemy, BodyScreen);
+		}
 
 		const bool bOnScreen = bProjBody
 			&& BodyScreen.X >= 36.f && BodyScreen.X <= W - 36.f
@@ -306,9 +497,22 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 			WordSz.Y + (CnSz.Y > 0.f ? CnSz.Y + 6.f * UiScale : 0.f) + 20.f * UiScale);
 
 		const float RawY = FMath::Min(AnchorScreen.Y, BodyScreen.Y - Entry.ReticleSize * 0.48f) - Entry.EstPlateSize.Y * 0.45f - 8.0f * UiScale;
-		Entry.LabelCenter = FVector2D(
+		const FVector2D DesiredCenter(
 			FMath::Clamp(BodyScreen.X, Entry.EstPlateSize.X * 0.55f + 16.f, W - Entry.EstPlateSize.X * 0.55f - 16.f),
 			FMath::Clamp(RawY, 108.0f * UiScale, H - 160.0f * UiScale));
+
+		// Smoothly damp 2D word plate coordinates so words stay steady & easy to read even while 3D jets pull 50-deg dogfight rolls!
+		if (FVector2D* PrevSmooth = GSmoothedPlateCenters.Find(Enemy))
+		{
+			*PrevSmooth = FMath::Vector2DInterpTo(*PrevSmooth, DesiredCenter, SmoothDt, 7.5f);
+			Entry.LabelCenter = *PrevSmooth;
+		}
+		else
+		{
+			GSmoothedPlateCenters.Add(Enemy, DesiredCenter);
+			Entry.LabelCenter = DesiredCenter;
+		}
+
 		OnScreenTargets.Add(Entry);
 	}
 
@@ -357,18 +561,18 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		if (FVector2D::DistSquared(LineStart, LineEnd) > 64.0f)
 		{
 			FLinearColor LineCol = T.Col;
-			LineCol.A *= 0.65f;
+			LineCol.A *= 0.72f;
 			Draw2DLine(LineStart.X, LineStart.Y, LineEnd.X, LineEnd.Y, LineCol.ToFColor(true));
 		}
 
 		if (Enemy->bCoreProtectedByParts)
 		{
-			DrawWordAndMeaningBadge(TEXT("shield"), FString::Printf(TEXT("先击破 %d 个子部件"), Enemy->AliveSubPartCount),
-				0, T.LabelCenter.X, T.LabelCenter.Y, 20, FLinearColor(1.0f, 0.48f, 0.20f, 0.92f), false, true);
+			DrawWordAndMeaningBadge(TEXT("护盾保护中"), FString::Printf(TEXT("请先击破 %d 个子部件"), Enemy->AliveSubPartCount),
+				0, T.LabelCenter.X, T.LabelCenter.Y, 18, FLinearColor(1.0f, 0.48f, 0.20f, 0.92f), false, true);
 		}
 		else if (T.LockState == ETypeceptorLockState::Inbound)
 		{
-			DrawWordAndMeaningBadge(Enemy->AssignedWord, TEXT("导弹追踪中..."),
+			DrawWordAndMeaningBadge(Enemy->AssignedWord, TEXT("导弹追踪命中中..."),
 				Enemy->AssignedWord.Len(), T.LabelCenter.X, T.LabelCenter.Y, 20, T.Col, false, true);
 		}
 		else
@@ -384,7 +588,6 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 			DrawWordAndMeaningBadge(Enemy->AssignedWord, Enemy->ChineseMeaning, T.MatchedChars,
 				T.LabelCenter.X, T.LabelCenter.Y, T.FontPt, T.Col, bApplyJam, true, bHovered, &ActualBounds);
 
-			// Clicking a word badge with the mouse reads the English word pronunciation aloud as a learning aid!
 			TWeakObjectPtr<ATypeceptorEnemy> WeakEnemy = Enemy;
 			RegisterButton(ActualBounds, [GM, WeakEnemy]()
 			{
@@ -424,7 +627,7 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 			(Buf.Equals(TEXT("focus"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Focus)) ||
 			(Buf.Equals(TEXT("repair"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Repair)) ||
 			(Buf.Equals(TEXT("salvo"), ESearchCase::IgnoreCase) && GM->CanActivateSkill(ETypeceptorSkillId::Salvo)) ||
-			(GM->GetGamePhase() == ETypeceptorGamePhase::Upgrading && (Buf.Equals(TEXT("a")) || Buf.Equals(TEXT("b")) || Buf.Equals(TEXT("c")))) ||
+			(GM->GetGamePhase() == ETypeceptorGamePhase::Upgrading && (Buf.Equals(TEXT("a"), ESearchCase::IgnoreCase) || Buf.Equals(TEXT("b"), ESearchCase::IgnoreCase) || Buf.Equals(TEXT("c"), ESearchCase::IgnoreCase))) ||
 			(GM->GetGamePhase() == ETypeceptorGamePhase::GameOver && Buf.Equals(TEXT("retry"), ESearchCase::IgnoreCase)))
 		{
 			bExactLocked = true;
@@ -442,7 +645,13 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 			FVector2D::ZeroVector, FVector2D::UnitVector, FrameTint, BLEND_Translucent);
 	}
 
-	if (Buf.IsEmpty())
+	if (GM->GetGamePhase() == ETypeceptorGamePhase::Upgrading && Buf.IsEmpty())
+	{
+		const FString Prompt = TEXT("点击上方强化卡片，或按数字键 1 / 2 / 3 装备");
+		const FVector2D PSz = MeasureVectorText(Prompt, 16, 0.4f, false);
+		DrawVectorText(Prompt, W * 0.5f - PSz.X * 0.5f, BarY + 19.f * UiScale, 16, FLinearColor(0.35f, 0.96f, 1.0f, 0.95f), true, 0.4f, false);
+	}
+	else if (Buf.IsEmpty())
 	{
 		const FString Prompt = TEXT("拼写飞机上的小写单词...");
 		const FVector2D PSz = MeasureVectorText(Prompt, 20, 0.5f, false);
@@ -463,10 +672,10 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 	}
 
 	const FString SubHint = bExactLocked
-		? TEXT(">> 单词已锁定并朗读！按【空格键】发射导弹！ <<")
+		? TEXT(">> 单词已锁定并朗读！按【空格键】发射追踪导弹！ <<")
 		: TEXT("键盘输入单词 + 按【空格键】发射导弹   |   鼠标点击单词牌可听发音");
 	const FVector2D HintSz = MeasureVectorText(SubHint, 12, 0.3f, false);
-	DrawVectorText(SubHint, W * 0.5f - HintSz.X * 0.5f, BarY + BarH - 31.f * UiScale, 12, FrameTint, true, 0.3f, false);
+	DrawVectorText(SubHint, W * 0.5f - HintSz.X * 0.5f, BarY + BarH - 37.f * UiScale, 12, FrameTint, true, 0.3f, false);
 
 	if (!Buf.IsEmpty())
 	{
@@ -486,7 +695,7 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		});
 	}
 
-	// 4 Interactive Lowercase + Chinese Skill Pods
+	// 4 Interactive Skill Pods with prominent Chinese skill names!
 	const float PodW = 136.0f * UiScale;
 	const float PodH = 84.0f * UiScale;
 	const float Gap = 10.0f * UiScale;
@@ -526,8 +735,8 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		const int32 MatchLen = (bReady && !Buf.IsEmpty() && CmdStr.StartsWith(Buf, ESearchCase::IgnoreCase)) ? Buf.Len() : 0;
 		DrawWordAndMeaningBadge(CmdStr, S.CnName, MatchLen, PodBox.Min.X + 90.f * UiScale, PodBox.Min.Y + 34.f * UiScale, 16, PodCol, false, false);
 
-		const FString SubStr = bReady ? (bHovered ? TEXT("点击释放") : TEXT("已就绪")) : FString::Printf(TEXT("%d 能量"), GM->GetSkillEnergyCost(S.Id));
-		DrawVectorText(SubStr, PodBox.Min.X + 62.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
+		const FString SubStr = bReady ? (bHovered ? TEXT("点击释放") : TEXT("已就绪")) : FString::Printf(TEXT("需 %d 能量"), GM->GetSkillEnergyCost(S.Id));
+		DrawVectorText(SubStr, PodBox.Min.X + 58.f * UiScale, PodBox.Min.Y + 62.f * UiScale, 11, PodCol, true, 0.f, false);
 
 		if (bReady)
 		{
@@ -542,37 +751,50 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 void ATypeceptorHUD::DrawUpgradeSelectionOverlay(ATypeceptorGameMode* GM, float W, float H, const FVector2D& MousePos, bool bHasMouse)
 {
-	DrawRect(FLinearColor(0.01f, 0.03f, 0.07f, 0.80f), 0.f, 0.f, W, H);
+	DrawRect(FLinearColor(0.01f, 0.03f, 0.07f, 0.84f), 0.f, 0.f, W, H);
 
-	const FString Header = FString::Printf(TEXT("恭喜通过第 %d 关！请选择一项战机升级（鼠标直接点击卡片，或输入 a / b / c + 空格）"), GM->GetCurrentWave());
-	const FVector2D HdrSz = MeasureVectorText(Header, 20, 0.5f, false);
-	DrawVectorText(Header, W * 0.5f - HdrSz.X * 0.5f, H * 0.16f, 20, FLinearColor(0.25f, 0.95f, 1.0f), true, 0.5f, false);
+	const FString Header = FString::Printf(TEXT("恭喜闯过第 %d 关！请选择一项战斗机强化改装"), GM->GetCurrentWave());
+	const FVector2D HdrSz = MeasureVectorText(Header, 24, 0.5f, false);
+	DrawVectorText(Header, W * 0.5f - HdrSz.X * 0.5f, H * 0.13f, 24, FLinearColor(0.25f, 0.96f, 1.0f), true, 0.5f, false);
 
+	const FString SubHeader = TEXT("用鼠标直接点击任意卡片，或按键盘数字键【1】/【2】/【3】立即装备");
+	const FVector2D SubHdrSz = MeasureVectorText(SubHeader, 15, 0.3f, false);
+	DrawVectorText(SubHeader, W * 0.5f - SubHdrSz.X * 0.5f, H * 0.13f + HdrSz.Y + 8.f * UiScale, 15, FLinearColor(0.82f, 0.94f, 1.0f, 0.92f), true, 0.3f, false);
+
+	static const TCHAR* OptionSlotNames[3] = { TEXT("改装方案一"), TEXT("改装方案二"), TEXT("改装方案三") };
+	static const TCHAR* OptionBtnLabels[3] = { TEXT("点击装备  （按 1 键）"), TEXT("点击装备  （按 2 键）"), TEXT("点击装备  （按 3 键）") };
 	static const FString Codes[3] = { TEXT("a"), TEXT("b"), TEXT("c") };
+
 	const TArray<FTypeceptorUpgradeDef>& Offers = GM->GetOfferedUpgrades();
 	const FString& Buf = GM->GetInputBuffer();
 
-	const float CardW = 350.0f * UiScale;
-	const float CardH = 285.0f * UiScale;
-	const float Gap = 32.0f * UiScale;
+	const float CardW = 365.0f * UiScale;
+	const float CardH = 325.0f * UiScale;
+	const float Gap = 34.0f * UiScale;
 	const float TotalW = CardW * 3.0f + Gap * 2.0f;
 	const float StartX = W * 0.5f - TotalW * 0.5f;
-	const float CardY = H * 0.25f;
+	const float CardY = H * 0.23f;
 
 	for (int32 i = 0; i < Offers.Num() && i < 3; ++i)
 	{
 		const FTypeceptorUpgradeDef& Def = Offers[i];
-		const FString& Code = Codes[i];
 		const float CX = StartX + i * (CardW + Gap);
 		const FBox2D CardBox(FVector2D(CX, CardY), FVector2D(CX + CardW, CardY + CardH));
 		const bool bHovered = bHasMouse && CardBox.IsInside(MousePos);
+		const bool bExact = !Buf.IsEmpty() && Codes[i].Equals(Buf, ESearchCase::IgnoreCase);
 
-		const bool bExact = !Buf.IsEmpty() && Code.Equals(Buf, ESearchCase::IgnoreCase);
-		const int32 MatchLen = bExact ? 1 : 0;
-		const FLinearColor BorderCol = (bExact || bHovered) ? FLinearColor(1.0f, 0.92f, 0.35f, 1.0f) : Def.ThemeColor;
-		const FLinearColor BgCol = bHovered ? FLinearColor(0.08f, 0.16f, 0.26f, 0.96f) : FLinearColor(0.02f, 0.05f, 0.10f, 0.94f);
+		const FLinearColor BorderCol = (bExact || bHovered) ? FLinearColor(1.0f, 0.90f, 0.30f, 1.0f) : Def.ThemeColor;
+		const FLinearColor BgCol = bHovered ? FLinearColor(0.08f, 0.17f, 0.28f, 0.97f) : FLinearColor(0.02f, 0.05f, 0.11f, 0.95f);
 
-		DrawBoxWithBorder(CX, CardY, CardW, CardH, BgCol, BorderCol, (bExact || bHovered) ? 3.5f : 2.2f);
+		DrawBoxWithBorder(CX, CardY, CardW, CardH, BgCol, BorderCol, (bExact || bHovered) ? 3.5f : 2.4f);
+
+		// Top slot & rank header in 100% pure Chinese!
+		const int32 CurRank = GM->GetUpgradeRank(Def.Id);
+		const FString RankTag = (CurRank > 0)
+			? FString::Printf(TEXT("%s  ·  升至 %d 级"), OptionSlotNames[i], CurRank + 1)
+			: FString::Printf(TEXT("%s  ·  新装备"), OptionSlotNames[i]);
+		const FVector2D RankSz = MeasureVectorText(RankTag, 13, 0.3f, false);
+		DrawVectorText(RankTag, CX + CardW * 0.5f - RankSz.X * 0.5f, CardY + 12.f * UiScale, 13, BorderCol, true, 0.3f, false);
 
 		UTexture2D* IconTex = CachedIconMap.FindRef(Def.IconAssetPath);
 		if (!IconTex && !Def.IconAssetPath.IsEmpty())
@@ -583,29 +805,38 @@ void ATypeceptorHUD::DrawUpgradeSelectionOverlay(ATypeceptorGameMode* GM, float 
 		if (IconTex)
 		{
 			const float IcSz = 74.0f * UiScale;
-			Canvas->K2_DrawTexture(IconTex, FVector2D(CX + CardW * 0.5f - IcSz * 0.5f, CardY + 16.f * UiScale), FVector2D(IcSz, IcSz),
+			Canvas->K2_DrawTexture(IconTex, FVector2D(CX + CardW * 0.5f - IcSz * 0.5f, CardY + 34.f * UiScale), FVector2D(IcSz, IcSz),
 				FVector2D::ZeroVector, FVector2D::UnitVector, Def.ThemeColor, BLEND_Translucent);
 		}
 
 		const FVector2D ArchSz = MeasureVectorText(Def.Archetype, 14, 0.5f, false);
-		DrawVectorText(Def.Archetype, CX + CardW * 0.5f - ArchSz.X * 0.5f, CardY + 95.f * UiScale, 14, Def.ThemeColor, true, 0.5f, false);
+		DrawVectorText(Def.Archetype, CX + CardW * 0.5f - ArchSz.X * 0.5f, CardY + 114.f * UiScale, 14, Def.ThemeColor, true, 0.5f, false);
 
-		const FVector2D TitleSz = MeasureVectorText(Def.Title, 20, 0.5f, false);
-		DrawVectorText(Def.Title, CX + CardW * 0.5f - TitleSz.X * 0.5f, CardY + 118.f * UiScale, 20, FLinearColor::White, true, 0.5f, false);
+		const FVector2D TitleSz = MeasureVectorText(Def.Title, 21, 0.5f, false);
+		DrawVectorText(Def.Title, CX + CardW * 0.5f - TitleSz.X * 0.5f, CardY + 139.f * UiScale, 21, FLinearColor::White, true, 0.5f, false);
 
-		FString Line1 = Def.Description, Line2;
-		if (Def.Description.Len() > 16)
+		const TArray<FString> DescLines = WrapChineseDescription(Def.Description, 17);
+		for (int32 LineIdx = 0; LineIdx < DescLines.Num() && LineIdx < 3; ++LineIdx)
 		{
-			Line1 = Def.Description.Left(16);
-			Line2 = Def.Description.Mid(16);
-		}
-		DrawVectorText(Line1, CX + 22.f * UiScale, CardY + 158.f * UiScale, 14, FLinearColor(0.86f, 0.94f, 1.0f), true, 0.f, false);
-		if (!Line2.IsEmpty())
-		{
-			DrawVectorText(Line2, CX + 22.f * UiScale, CardY + 182.f * UiScale, 14, FLinearColor(0.86f, 0.94f, 1.0f), true, 0.f, false);
+			const FVector2D LineSz = MeasureVectorText(DescLines[LineIdx], 14, 0.2f, false);
+			DrawVectorText(DescLines[LineIdx], CX + CardW * 0.5f - LineSz.X * 0.5f, CardY + (182.f + LineIdx * 24.f) * UiScale,
+				14, FLinearColor(0.88f, 0.95f, 1.0f), true, 0.2f, false);
 		}
 
-		DrawWordAndMeaningBadge(Code, TEXT("点击选择"), MatchLen, CX + CardW * 0.5f, CardY + CardH - 42.f * UiScale, 22, BorderCol, false, true, bHovered);
+		// Pure Chinese bottom confirm button!
+		const float BtnW = CardW - 48.0f * UiScale;
+		const float BtnH = 44.0f * UiScale;
+		const float BtnX = CX + 24.0f * UiScale;
+		const float BtnY = CardY + CardH - BtnH - 16.0f * UiScale;
+		const FLinearColor BtnFill = (bHovered || bExact)
+			? FLinearColor(0.16f, 0.32f, 0.48f, 0.98f)
+			: FLinearColor(0.04f, 0.10f, 0.18f, 0.95f);
+		DrawBoxWithBorder(BtnX, BtnY, BtnW, BtnH, BtnFill, BorderCol, (bHovered || bExact) ? 2.8f : 1.8f);
+
+		const FString BtnText(OptionBtnLabels[i]);
+		const FVector2D BtnTxtSz = MeasureVectorText(BtnText, 15, 0.3f, false);
+		DrawVectorText(BtnText, BtnX + BtnW * 0.5f - BtnTxtSz.X * 0.5f, BtnY + BtnH * 0.5f - BtnTxtSz.Y * 0.5f,
+			15, (bHovered || bExact) ? FLinearColor(1.0f, 0.95f, 0.55f) : FLinearColor::White, true, 0.3f, false);
 
 		const int32 CapturedIdx = i;
 		RegisterButton(CardBox, [GM, CapturedIdx]()
@@ -631,7 +862,7 @@ void ATypeceptorHUD::DrawDebriefingOverlay(ATypeceptorGameMode* GM, float W, flo
 	DrawVectorText(FString::Printf(TEXT("飞行训练成绩单   |   评级：%s"), *Rank), BX + 28.f, BY + 20.f, 20, FLinearColor(0.25f, 0.95f, 1.0f), true, 0.5f, false);
 	DrawVectorText(FString::Printf(TEXT("闯过关卡：%d 关     击落敌机：%d 架     总得分：%d"), GM->GetCurrentWave(), GM->GetTotalKills(), GM->GetScore()),
 		BX + 28.f, BY + 62.f * UiScale, 16, FLinearColor::White, true, 0.f, false);
-	DrawVectorText(FString::Printf(TEXT("打字速度：%.1f WPM     最高速度：%.1f WPM     准确率：%.1f%%     最高连击：x%d"),
+	DrawVectorText(FString::Printf(TEXT("打字速度：%.1f 词/分     最高速度：%.1f 词/分     准确率：%.1f%%     最高连击：x%d"),
 		GM->GetLiveWPM(), GM->GetPeakWPM(), GM->GetAccuracyPercent(), GM->GetMaxComboCount()),
 		BX + 28.f, BY + 92.f * UiScale, 15, FLinearColor(0.30f, 1.0f, 0.72f), true, 0.f, false);
 
@@ -714,8 +945,19 @@ void ATypeceptorHUD::DrawWordAndMeaningBadge(
 		}
 	}
 
-	const float Spacing = 2.0f;
-	const FVector2D WordSz = MeasureVectorText(DisplayWord, WordPointSize, Spacing, true);
+	// Detect if DisplayWord contains non-ASCII Chinese text (e.g. "护盾保护中") so DroidSansFallback renders it cleanly!
+	bool bPureAsciiWord = true;
+	for (TCHAR Ch : DisplayWord)
+	{
+		if (Ch > 127)
+		{
+			bPureAsciiWord = false;
+			break;
+		}
+	}
+
+	const float Spacing = bPureAsciiWord ? 2.0f : 0.5f;
+	const FVector2D WordSz = MeasureVectorText(DisplayWord, WordPointSize, Spacing, bPureAsciiWord);
 	const int32 CnPt = FMath::Max(12, FMath::RoundToInt(WordPointSize * 0.50f));
 	const FVector2D CnSz = ChineseMeaning.IsEmpty() ? FVector2D::ZeroVector : MeasureVectorText(ChineseMeaning, CnPt, 0.5f, false);
 
@@ -752,15 +994,15 @@ void ATypeceptorHUD::DrawWordAndMeaningBadge(
 	{
 		const FString Prefix = DisplayWord.Left(MatchedLen);
 		const FString Rest = DisplayWord.Mid(MatchedLen);
-		const FVector2D PrefixSz = MeasureVectorText(Prefix, WordPointSize, Spacing, true);
+		const FVector2D PrefixSz = MeasureVectorText(Prefix, WordPointSize, Spacing, bPureAsciiWord);
 
 		DrawRect(FLinearColor(0.05f, 0.75f, 1.0f, 0.42f), WordStartX - 4.f, WordStartY - 1.f, PrefixSz.X + 6.f, WordSz.Y + 2.f);
 		DrawRect(FLinearColor(0.20f, 0.98f, 1.0f, 1.0f), WordStartX - 4.f, WordStartY + WordSz.Y + 1.f, PrefixSz.X + 6.f, 3.0f);
 
-		DrawVectorText(Prefix, WordStartX, WordStartY, WordPointSize, FLinearColor::White, true, Spacing, true);
+		DrawVectorText(Prefix, WordStartX, WordStartY, WordPointSize, FLinearColor::White, true, Spacing, bPureAsciiWord);
 		if (!Rest.IsEmpty())
 		{
-			DrawVectorText(Rest, WordStartX + PrefixSz.X + Spacing * UiScale, WordStartY, WordPointSize, FMath::Lerp(AccentCol, FLinearColor::White, 0.28f), true, Spacing, true);
+			DrawVectorText(Rest, WordStartX + PrefixSz.X + Spacing * UiScale, WordStartY, WordPointSize, FMath::Lerp(AccentCol, FLinearColor::White, 0.28f), true, Spacing, bPureAsciiWord);
 		}
 	}
 	else
@@ -768,10 +1010,9 @@ void ATypeceptorHUD::DrawWordAndMeaningBadge(
 		const FLinearColor ReadableCol = bJammed
 			? FLinearColor(0.92f, 0.58f, 1.0f, 1.0f)
 			: FMath::Lerp(AccentCol, FLinearColor::White, 0.35f);
-		DrawVectorText(DisplayWord, WordStartX, WordStartY, WordPointSize, ReadableCol, true, Spacing, true);
+		DrawVectorText(DisplayWord, WordStartX, WordStartY, WordPointSize, ReadableCol, true, Spacing, bPureAsciiWord);
 	}
 
-	// Draw Chinese meaning cleanly on the second line for word memorization!
 	if (!ChineseMeaning.IsEmpty())
 	{
 		const float CnX = CenterX - CnSz.X * 0.5f;

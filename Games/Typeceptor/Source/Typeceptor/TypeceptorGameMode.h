@@ -7,6 +7,7 @@
 
 class ATypeceptorJetPawn;
 class ATypeceptorEnemy;
+class ATypeceptorSkyScenery;
 class ADirectionalLight;
 
 UCLASS()
@@ -45,6 +46,9 @@ public:
 	const FString& GetInputBuffer() const { return InputBuffer; }
 	const TArray<TObjectPtr<ATypeceptorEnemy>>& GetActiveEnemies() const { return ActiveEnemies; }
 	int32 GetCurrentWave() const { return CurrentWave; }
+	int32 GetWaveTotalQuota() const { return WaveTotalQuota; }
+	int32 GetWaveClearedCount() const { return WaveClearedCount; }
+	FString GetCurrentBiomeName() const;
 	float GetPlayerHull() const { return PlayerHull; }
 	float GetMaxPlayerHull() const { return MaxPlayerHull; }
 	float GetTacticalEnergy() const { return TacticalEnergy; }
@@ -75,6 +79,8 @@ private:
 	void EnsureSkyEnvironment();
 	void UpdateDynamicSkyLighting(float DeltaSeconds);
 	void StartNextWave();
+	void TickWaveReinforcements(float DeltaSeconds);
+	void SpawnNextReinforcementAircraft(int32 SlotHint);
 	void EnterUpgradePhase();
 	void ApplyChosenUpgrade(const FTypeceptorUpgradeDef& Chosen);
 	void RestartSortie();
@@ -98,7 +104,17 @@ private:
 	TWeakObjectPtr<ADirectionalLight> SunLightActor;
 
 	UPROPERTY()
+	TObjectPtr<ATypeceptorSkyScenery> SkyScenery;
+
+	UPROPERTY()
 	TArray<TObjectPtr<ATypeceptorEnemy>> ActiveEnemies;
+
+	int32 WaveTotalQuota = 10;
+	int32 WaveSpawnedCount = 0;
+	int32 WaveClearedCount = 0;
+	int32 WaveMaxConcurrent = 3;
+	float ReinforceSpawnTimer = 0.0f;
+	int32 ReinforceLaneCounter = 0;
 
 	ETypeceptorGamePhase GamePhase = ETypeceptorGamePhase::Combat;
 	FString InputBuffer; // Stored in friendly lowercase!

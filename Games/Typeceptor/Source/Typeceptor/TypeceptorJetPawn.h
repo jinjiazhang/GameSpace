@@ -36,6 +36,18 @@ public:
 	/** Updates thruster flame scale & chase camera FOV based on current Combo and WPM. */
 	void UpdateFlightIntensity(int32 CurrentCombo, float CurrentWPM, bool bFocusActive);
 
+	/** Feeds locked/matched enemy relative offset so the fighter actively banks, pitches & hunts targets! */
+	void SetCombatFocusOffset(const FVector& RelTargetOffset, bool bHasMatch, bool bExactLock);
+
+	/** Triggers transonic Mach vapor cone burst around the fuselage. */
+	void TriggerSupersonicBurst(float ScaleBoost = 1.0f);
+
+	/** Adds camera & airframe shockwave shake when nearby missiles detonate. */
+	void AddExplosionCameraShake(float Intensity);
+
+	/** Returns current visual roll angle (deg) for immersive HUD horizon banking. */
+	float GetCurrentVisualRollDeg() const;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Jet")
 	TObjectPtr<USceneComponent> FlightRoot;
 
