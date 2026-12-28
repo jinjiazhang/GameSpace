@@ -85,3 +85,14 @@ for k, name, p in fleet:
     o.hide_render = True
     if os.getenv("TC_QUICK"):
         break
+
+if not os.getenv("TC_QUICK"):
+    hero = b.data.objects["SM_PlayerJet_Typeceptor"]
+    hero.hide_render = False
+    s.cycles.samples = 20
+    s.render.resolution_x = 1920
+    s.render.resolution_y = 1080
+    cam.data.lens = 56
+    s.view_settings.exposure = -1.75
+    render("player_jet_nozzles", (-15.6, -4.3, 4.09), (-7.66, 0, 0.46))
+    render("player_jet_canopy", (10.8, -7.2, 3.9), (4.65, 0, 0.63))

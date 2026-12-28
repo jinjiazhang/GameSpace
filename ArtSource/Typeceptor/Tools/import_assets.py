@@ -13,7 +13,25 @@ tools = u.AssetToolsHelpers.get_asset_tools()
 assets = {p.split(".")[-1]: p.split(".")[0] for p in ed.list_assets("/Game/Typeceptor")}
 
 
-assets.setdefault("T_Ocean_Shelf", "/Game/Typeceptor/Textures/Realistic/T_Ocean_Shelf")
+for name in [
+    "T_Ocean_Shelf",
+    "T_Land_Relief",
+    "T_Land_Pines",
+    "T_Land_Canopy_Normal",
+    "T_Cloud_Cumulus",
+    "T_Jet_J20_Normal",
+]:
+    assets.setdefault(name, "/Game/Typeceptor/Textures/Realistic/" + name)
+
+
+# These two mesh sections have their own lighting models.
+for material in ("M_Env_Pines", "M_Jet_J20Glass"):
+    if material not in assets:
+        a = tools.create_asset(
+            material, "/Game/Typeceptor/Materials", u.Material, u.MaterialFactoryNew()
+        )
+        assert ed.save_loaded_asset(a)
+        assets[material] = a.get_path_name()
 
 
 def put(o, **props):
@@ -31,7 +49,7 @@ def load(p):
 def update(src):
     n = src.stem
     path = assets[n]
-    old = load(n) if n != "T_Ocean_Shelf" else None
+    old = load(n) if ed.does_asset_exist(path) else None
     mesh = n.startswith("SM_")
     task = put(
         u.AssetImportTask(),
@@ -71,7 +89,11 @@ def update(src):
             build_nanite=False,
         )
         put(task, options=opts, factory=u.FbxFactory())
-    elif n == "T_Ocean_Shelf":
+    elif n in ("T_Cloud_Cumulus", "T_Land_Pines"):
+        props = dict(srgb=True, compression_settings=u.TextureCompressionSettings.TC_DEFAULT)
+    elif n in ("T_Land_Canopy_Normal", "T_Jet_J20_Normal"):
+        props = dict(srgb=False, compression_settings=u.TextureCompressionSettings.TC_NORMALMAP)
+    elif n in ("T_Ocean_Shelf", "T_Land_Relief"):
         props = dict(srgb=False, compression_settings=u.TextureCompressionSettings.TC_MASKS)
     else:
         props = {
@@ -101,7 +123,9 @@ def update(src):
             # FBX can omit unused slots. Use imported slot identifiers, never assume a canopy on a missile.
             for j, s in enumerate(a.static_materials):
                 slot = str(s.material_slot_name)
-                if "Canopy" in slot:
+                if "Glass" in slot or ("Canopy" in slot and n == "SM_PlayerJet_Typeceptor"):
+                    m = "M_Jet_J20Glass"
+                elif "Canopy" in slot:
                     m = (
                         "M_Jet_CanopyGoldITO"
                         if n.endswith(("Typeceptor", "Interceptor"))
@@ -127,6 +151,8 @@ def update(src):
                         if "Ocean" in str(s.material_slot_name)
                         else "M_Env_DynamicBiome"
                     )
+                    if "Pines" in str(s.material_slot_name):
+                        m = "M_Env_Pines"
                 a.set_material(j, load(m))
         u.log(
             "TC_MESH "
@@ -155,6 +181,10 @@ for src in sorted(root.glob("**/*")):
     if src.name == "SM_VFX_AfterburnerCone.fbx" and src.parent.name == "FBX":
         continue
     if src.stem.startswith(
-        tuple(os.environ.get("TC_PREFIX", "T_Jet_,T_HUD_,T_Icon_,T_VFX_,T_Ocean_,SM_").split(","))
+        tuple(
+            os.environ.get(
+                "TC_PREFIX", "T_Jet_,T_HUD_,T_Icon_,T_VFX_,T_Ocean_,T_Cloud_,T_Land_,SM_"
+            ).split(",")
+        )
     ):
         update(src)

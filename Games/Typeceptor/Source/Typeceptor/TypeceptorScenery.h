@@ -68,13 +68,16 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> MidTerrain;
 
 	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> MidPines;
+
+	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> MidRockMain;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> MidAccentTop;
 
 	UPROPERTY()
-	TObjectPtr<UMaterialInstanceDynamic> MidCloud;
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> CloudMaterials;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> MidGlowRing;

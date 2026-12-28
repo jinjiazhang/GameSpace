@@ -1,6 +1,6 @@
 """Analytic exhaust and turbulent extinction fields for the UE effects."""
 
-from surfaces import np, noise, save, normals, rng, OUT, Image, ImageDraw, math
+from surfaces import np, noise, save, rng, OUT, Image, ImageDraw, math
 
 
 def rgba(name, r, g, b, a):
@@ -50,15 +50,24 @@ rgba(
 )
 
 
-# Periodic capillary wave normals, with two independent swell directions.
+# Periodic capillary wave normals with a dominant wind direction.
 def sea():
-    surface = np.zeros_like(x)
+    # Directional wave spectrum. Both derivatives stay periodic across tile edges.
+    ky, kx = np.meshgrid(np.fft.fftfreq(n) * n, np.fft.rfftfreq(n) * n, indexing="ij")
+    k = np.maximum(1, np.hypot(kx, ky))
+    wind = (0.88 * ky + 0.47 * kx) / k
+    amplitude = np.exp(-0.5 * (6 / k) ** 2 - 0.5 * (k / 271) ** 2) * (0.19 + 0.81 * wind**4) / k**2
+    spectrum = np.fft.rfft2(np.random.default_rng(117).standard_normal((n, n))) * amplitude
+    a, b = [np.fft.irfft2(1j * q * spectrum) for q in (kx, ky)]
+    norm = np.sqrt(np.mean(a * a + b * b)) / 0.23
+    vec = np.stack([a, b, np.full_like(a, norm)], 2)
+    save("Ocean_Waves_Normal", 128 + 127 * vec / np.linalg.norm(vec, axis=2, keepdims=True))
+    # Keep downstream VFX random streams unchanged.
     for scale in [4, 9, 18, 36, 75, 150]:
-        for i in range(12):
-            ax = rng.integers(-scale, scale + 1)
-            ay = rng.integers(1, scale + 1)
-            surface += np.cos((x * ax + y * ay) * math.tau + rng.uniform(0, math.tau)) / (scale**0.92)
-    save("Ocean_Waves_Normal", normals(surface, 4.4))
+        for _ in range(12):
+            rng.integers(-scale, scale + 1)
+            rng.integers(1, scale + 1)
+            rng.uniform(0, math.tau)
 
 
 sea()

@@ -14,9 +14,9 @@ meshes = {p.stem for p in (root / "FBX").rglob("*.fbx")}
 textures = {
     p.stem: p
     for p in root.rglob("*.png")
-    if p.stem.startswith(("T_Jet_", "T_Ocean_", "T_VFX_", "T_Icon_", "T_HUD_"))
+    if p.stem.startswith(("T_Jet_", "T_Ocean_", "T_VFX_", "T_Icon_", "T_HUD_", "T_Land_", "T_Cloud_"))
 }
-assert len(meshes) == 24 and len(textures) == 49
+assert len(meshes) == 24 and len(textures) == 54
 for name, p in textures.items():
     tex = lib.load_asset(assets[name])
     with p.open("rb") as stream:
@@ -25,7 +25,7 @@ for name, p in textures.items():
             tex.blueprint_get_size_x(),
             tex.blueprint_get_size_y(),
         ), name
-    if name.endswith(("_Normal", "_ORM", "_Shelf")):
+    if name.endswith(("_Normal", "_ORM", "_Shelf", "_Relief")):
         assert not tex.srgb, name
 count = 0
 for name in sorted(meshes):
@@ -63,8 +63,26 @@ for name in sorted(meshes):
             "Missile_R",
         ]
     if name == "SM_Env_TerrainTile":
+        assert any(s.material_interface.get_name() == "M_Env_Pines" for s in mesh.static_materials)
         assert any("Ocean" in str(s.material_slot_name) for s in mesh.static_materials)
     for key in sockets:
         assert mesh.find_socket("SOCKET_" + key), (name, key)
         count += 1
+
+editor = u.MaterialEditingLibrary
+hero = lib.load_asset(assets["MI_Jet_J20"])
+assert (
+    editor.get_material_instance_texture_parameter_value(hero, "NormalTex").get_name()
+    == "T_Jet_J20_Normal"
+)
+assert (
+    lib.load_asset(assets["M_Env_Pines"]).get_editor_property("blend_mode") == u.BlendMode.BLEND_MASKED
+)
+assert (
+    lib.load_asset(assets["M_Jet_J20Glass"]).get_editor_property("blend_mode")
+    == u.BlendMode.BLEND_TRANSLUCENT
+)
+for name in ["T_Cloud_Cumulus", "T_Land_Pines"]:
+    assert lib.load_asset(assets[name]).srgb
+
 u.log(f"TC_CHECK passed: {len(meshes)} meshes, {len(textures)} texture sizes and {count} sockets")

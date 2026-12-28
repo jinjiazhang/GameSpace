@@ -17,7 +17,17 @@
 namespace
 {
 	constexpr int32 kNumTerrainTiles = 5;
-	constexpr int32 kNumCloudClusters = 12;
+	// Position in metres relative to the camera corridor, width, height, atlas row.
+	struct FBank { float X, Y, Z, Width, Height; int32 Row; bool bCeiling = false; };
+	constexpr FBank SkyBanks[] = {
+		{1210, -601, 213, 915, 508, 0},
+		{1570, -230, 131, 956, 381, 3},
+		{1080,  488, 186, 850, 451, 1},
+		{1340,  -94, 602, 1450, 591, 2, true},
+		{1940,  340,  87,  812, 269, 2}
+	};
+	constexpr int32 NumSkyBanks = UE_ARRAY_COUNT(SkyBanks);
+	constexpr int32 kNumCloudClusters = NumSkyBanks + 10;
 	constexpr int32 kNumMountainMassifs = 24;
 	constexpr float kTerrainTileScaleX = 1.02f;
 	constexpr float kTerrainTileScaleY = 1.12f;
@@ -89,6 +99,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 	{
 		MidTerrain  = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
 		MidRockMain = UMaterialInstanceDynamic::Create(Assets.MatEnvDynamicBiome, this);
+		MidRockMain->SetScalarParameterValue(TEXT("ReliefStrength"), 0.0f);
 	}
 	UMaterialInterface* OceanBaseMat = Assets.MatEnvRealisticOcean ? Assets.MatEnvRealisticOcean : Assets.MatEnvDynamicBiome;
 	if (OceanBaseMat)
@@ -96,10 +107,6 @@ void ATypeceptorSkyScenery::BeginPlay()
 		MidAccentTop = UMaterialInstanceDynamic::Create(OceanBaseMat, this);
 	}
 	UMaterialInterface* CloudBaseMat = Assets.MatEnvRealisticCloud ? Assets.MatEnvRealisticCloud : Assets.MatEnvDynamicBiome;
-	if (CloudBaseMat)
-	{
-		MidCloud = UMaterialInstanceDynamic::Create(CloudBaseMat, this);
-	}
 
 	TerrainTileLengthCm = 12000.0f;
 	bRotateTerrain90 = false;
@@ -128,7 +135,7 @@ void ATypeceptorSkyScenery::BeginPlay()
 		UStaticMeshComponent* Comp = NewObject<UStaticMeshComponent>(this, *Name);
 		Comp->PrimaryComponentTick.bCanEverTick = false;
 		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Comp->SetCastShadow(false);
+		Comp->SetCastShadow(GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM5 && Mesh != Assets.EnvCloudClusterMesh);
 		Comp->bDisallowNanite = true;
 		if (Mesh) Comp->SetStaticMesh(Mesh);
 		if (Mat) Comp->SetMaterial(0, Mat);
@@ -150,7 +157,17 @@ void ATypeceptorSkyScenery::BeginPlay()
 			const TArray<FName> SlotNames = Tile->GetMaterialSlotNames();
 			for (int32 SlotIdx = 0; SlotIdx < SlotNames.Num(); ++SlotIdx)
 			{
-				const bool bIsOceanSlot = SlotNames[SlotIdx].ToString().Contains(TEXT("Ocean"));
+				const FString SlotName = SlotNames[SlotIdx].ToString();
+				if (SlotName.Contains(TEXT("Pines")))
+				{
+					if (!MidPines)
+					{
+						MidPines = UMaterialInstanceDynamic::Create(Assets.EnvTerrainTileMesh->GetMaterial(SlotIdx), this);
+					}
+					Tile->SetMaterial(SlotIdx, MidPines);
+					continue;
+				}
+				const bool bIsOceanSlot = SlotName.Contains(TEXT("Ocean"));
 				Tile->SetMaterial(SlotIdx, (bIsOceanSlot && MidAccentTop) ? MidAccentTop.Get() : MidTerrain.Get());
 			}
 			const float TileX = BaseJetPos.X + (i - 1) * TerrainTileLengthCm;
@@ -177,13 +194,30 @@ void ATypeceptorSkyScenery::BeginPlay()
 	}
 
 	// Keep low mist below approaching targets.
-	if (Assets.EnvCloudClusterMesh)
+	if (Assets.EnvCloudClusterMesh && CloudBaseMat)
 	{
 		for (int32 i = 0; i < kNumCloudClusters; ++i)
 		{
+			UMaterialInstanceDynamic* MidCloud = UMaterialInstanceDynamic::Create(CloudBaseMat, this);
+			CloudMaterials.Add(MidCloud);
+			const bool bDistant = i < NumSkyBanks;
+			const int32 Row = bDistant ? SkyBanks[i].Row : i % 4;
+			MidCloud->SetScalarParameterValue(TEXT("BankRow"), Row * 0.25f);
+			const float Opacity = bDistant ? FMath::Clamp(1.57f - SkyBanks[i].X / 2000.f, 0.5f, 0.95f) : 0.16f;
+			MidCloud->SetScalarParameterValue(TEXT("Opacity"), Opacity);
 			UStaticMeshComponent* Cloud = MakeEnvComp(FString::Printf(TEXT("CloudCluster_%d"), i), Assets.EnvCloudClusterMesh, MidCloud);
-			const float SpawnX = BaseJetPos.X + FMath::FRandRange(-2000.0f, 68000.0f);
-			RecycleCloudComp(Cloud, SpawnX, BaseJetPos.Z, i);
+			if (bDistant)
+			{
+				const FBank& Bank = SkyBanks[i];
+				Cloud->SetWorldScale3D(FVector(Bank.Width / 100.f, Bank.Width / 100.f, Bank.Height / 50.f));
+				Cloud->SetTranslucentSortPriority(-FMath::RoundToInt(Bank.X));
+				Cloud->SetWorldLocation(BaseJetPos + FVector(Bank.X, Bank.Y, Bank.Z) * 100.0);
+			}
+			else
+			{
+				const float SpawnX = BaseJetPos.X + FMath::FRandRange(-2000.0f, 68000.0f);
+				RecycleCloudComp(Cloud, SpawnX, BaseJetPos.Z, i);
+			}
 			CloudClusters.Add(Cloud);
 		}
 	}
@@ -212,20 +246,12 @@ void ATypeceptorSkyScenery::RecycleCloudComp(UStaticMeshComponent* CloudComp, fl
 {
 	if (!CloudComp) return;
 
-	const bool bHighFlank = (Index % 3 != 0);
-	const float SideSign = (Index % 2 == 0) ? 1.0f : -1.0f;
-	const float WorldY = bHighFlank
-		? SideSign * FMath::FRandRange(18800.0f, 43800.0f)
-		: SideSign * FMath::FRandRange(9200.0f, 27000.0f);
-	const float WorldZ = BaseAltitudeZ + (bHighFlank ? FMath::FRandRange(-1200.0f, 2200.0f) : FMath::FRandRange(-7800.0f, -4850.0f));
-	const float ScaleX = FMath::FRandRange(2.1f, 4.7f);
-	const float ScaleY = FMath::FRandRange(2.7f, 4.3f);
-	const float ScaleZ = FMath::FRandRange(1.6f, 2.66f);
-
-	CloudComp->SetWorldLocationAndRotation(
-		FVector(SpawnWorldX, WorldY, WorldZ),
-		FRotator(0.0f, FMath::FRandRange(0.0f, 360.0f), 0.0f));
-	CloudComp->SetWorldScale3D(FVector(ScaleX, ScaleY, ScaleZ));
+	const float Side = Index % 2 ? 1.f : -1.f;
+	const float WorldY = Side * FMath::FRandRange(24500.f, 53000.f);
+	const float WorldZ = BaseAltitudeZ + FMath::FRandRange(-6600.f, 2300.f);
+	const float Width = FMath::FRandRange(1.31f, 2.47f);
+	CloudComp->SetWorldLocationAndRotation(FVector(SpawnWorldX, WorldY, WorldZ), FRotator::ZeroRotator);
+	CloudComp->SetWorldScale3D(FVector(Width, Width, Width * FMath::FRandRange(0.36f, 0.69f)));
 }
 
 void ATypeceptorSkyScenery::RecycleLandmarkSlot(FLandmarkSlot& Slot, float SpawnWorldX, float BaseAltitudeZ)
@@ -389,6 +415,10 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	StormLightningFlash = FMath::FInterpTo(StormLightningFlash, 0.0f, Dt, 9.0f);
 
 	const float SeaSurfaceZ = JetPos.Z + kSeaFloorOffsetZ + 20.0f;
+	if (MidPines)
+	{
+		MidPines->SetVectorParameterValue(TEXT("BiomeWeights"), GCurBiomeWeights);
+	}
 	if (MidTerrain)
 	{
 		MidTerrain->SetVectorParameterValue(TEXT("BaseColor"), CurTerrainCol);
@@ -416,7 +446,7 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		MidAccentTop->SetVectorParameterValue(TEXT("WaterCrestColor"), CurTerrainCol * 2.1f + FLinearColor(0.02f, 0.08f, 0.12f, 0.0f));
 		MidAccentTop->SetScalarParameterValue(TEXT("Roughness"), CurTerrainRough);
 	}
-	if (MidCloud)
+	for (UMaterialInstanceDynamic* MidCloud : CloudMaterials)
 	{
 		MidCloud->SetVectorParameterValue(TEXT("BaseColor"), CurCloudCol + FLinearColor(0.5f, 0.6f, 0.8f) * StormLightningFlash);
 	}
@@ -433,7 +463,7 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 	if (CachedFog.IsValid() && CachedFog->GetComponent())
 	{
 		CachedFog->GetComponent()->SetFogInscatteringColor(CurFogCol);
-		CachedFog->GetComponent()->SetFogDensity(0.0052f + CurFogDensity * 1.22f);
+		CachedFog->GetComponent()->SetFogDensity(0.0031f + CurFogDensity * 1.18f);
 	}
 
 	// Recycle Seamless Scrolling Terrain/Ocean Corridor Tiles
@@ -449,11 +479,29 @@ void ATypeceptorSkyScenery::Tick(float DeltaTime)
 		Tile->SetWorldLocation(Loc);
 	}
 
-	// Recycle Soft Translucent 3D Cloud Banks
+	// The low-light biomes share a lowering ceiling. The interpolated ambient
+	// weight also keeps the cloud transition continuous across a wave change.
+	const float Overcast = FMath::SmoothStep(0.42f, 0.88f, 1.30f - GCurBiomeWeights.A);
 	for (int32 i = 0; i < CloudClusters.Num(); ++i)
 	{
 		UStaticMeshComponent* Cloud = CloudClusters[i];
 		if (!Cloud) continue;
+		// Keep the distant deck continuous as the foreground banks pass the aircraft.
+		if (i < NumSkyBanks)
+		{
+			const FBank& Bank = SkyBanks[i];
+			const float Drift = 68.f * FMath::Sin(ElapsedTime * 0.031f + i);
+			float Altitude = Bank.Z;
+			if (Bank.bCeiling)
+			{
+				Altitude -= 305.f * Overcast;
+				const float Width = Bank.Width * (1.f + 0.56f * Overcast);
+				const float Height = Bank.Height * (1.f + 0.49f * Overcast);
+				Cloud->SetWorldScale3D(FVector(Width / 100.f, Width / 100.f, Height / 50.f));
+			}
+			Cloud->SetWorldLocation(FVector(JetPos.X + Bank.X * 100.f, (Bank.Y + Drift) * 100.f, JetPos.Z + Altitude * 100.f));
+			continue;
+		}
 		if (Cloud->GetComponentLocation().X < JetPos.X - 4200.0f)
 		{
 			RecycleCloudComp(Cloud, JetPos.X + FMath::FRandRange(58000.0f, 74000.0f), JetPos.Z, i);

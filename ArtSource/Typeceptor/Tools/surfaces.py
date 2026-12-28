@@ -151,14 +151,14 @@ def hull(k):
                     ],
                     (153, 48, 34),
                 )
-                d.regular_polygon((x, y, 24), 5, rotation=-18, fill=(219, 164, 78))
-                for a in range(5):
-                    ang = a * math.tau / 5
-                    d.polygon(
-                        [(x + 26 * math.cos(ang + b), y + 26 * math.sin(ang + b)) for b in [-0.61, 0.61]]
-                        + [(x + 10 * math.cos(ang), y + 10 * math.sin(ang))],
-                        (153, 48, 34),
-                    )
+                d.polygon(
+                    [
+                        (x + r * math.cos(i * math.pi / 5), y + r * math.sin(i * math.pi / 5))
+                        for i in range(10)
+                        for r in [11 if i % 2 else 26]
+                    ],
+                    (226, 180, 83),
+                )
             # Fuselage shoulder and dorsal access panels
             seam(
                 [
@@ -220,12 +220,86 @@ def hull(k):
                     6,
                 )
             d.text((840, 1024 + sign * 641), "TC   204", col(48), font(40))
+    if k == "J20":
+        shared = np.array(groove)
+        for i, tint in enumerate([(37, 42, 45), (172, 172, 154), (18, 27, 32), (188, 138, 48)]):
+            d.rectangle((225 * i, 0, 225 * i + 223, 218), tint)
+            h.rectangle((225 * i, 0, 225 * i + 223, 218), 0)
+        d.rectangle((0, 1710, 1024, 2047), col(-19))
+        h.rectangle((0, 1710, 1024, 2047), 0)
+        d.rectangle((0, 1710, 1024, 1773), col(-53))
+        d.line((0, 1772, 1024, 1772), (151, 52, 37), 9)
+        for i in range(0, 1024, 89):
+            seam([(i, 1968), (i - 35, 2047)], 2)
+        seam([(0, 1968), (1024, 1968)])
+        d.text((512, 1825), "78216", col(63), font(78), anchor="mt")
+        d.text((512, 1921), "T C    /    FLIGHT    07", col(-68), font(17), anchor="mt")
+
+        def hatch(cx, cy, w, l, delta):
+            x, y = xy(cx, cy)
+            box = x - w, y - l, x + w, y + l
+            d.rounded_rectangle(box, 7, col(delta), col(-66), 2)
+            h.rounded_rectangle(box, 7, outline=207, width=2)
+            for j in (-1, 1):
+                for i in range(-w + 6, w - 2, 11):
+                    a, b = x + i, y + j * (l - 5)
+                    h.ellipse((a - 1, b - 1, a + 1, b + 1), 135)
+                    d.ellipse((a - 1, b - 1, a + 1, b + 1), col(-50))
+                    d.point((a, b + 1), col(29))
+
+        # Service hatches, quarter-turn fasteners and perforations over both engine bays.
+        for sign in [-1, 1]:
+            for i, (pos, length) in enumerate(
+                [(-7.56, 31), (-6.57, 51), (-5.73, 21), (-3.72, 46), (-2.97, 19), (-0.88, 43)]
+            ):
+                hatch(pos, sign * 0.66 + 0.05, length, 16, [-16, -6, 6, -11, 4, -7][i])
+            for i in range(3):
+                x, y = xy(-7.71 + i * 1.77, sign * 0.72 + 0.05)
+                for offset in [-1, 1]:
+                    seam([(x + 49 * j, y + offset * (32 + 8 * (j % 2))) for j in range(4)], 2)
+                d.text((x + 3, y - 5), ["APU  02", "FUEL", "HYD"][i], col(-78), font(11))
+            for i in range(2):
+                x, y = xy(-6.63 + i * 3.09, sign * 0.67 + 0.05)
+                d.rectangle((x - 24, y - 10, x + 24, y + 10), col(-41))
+                for a in range(-22, 24, 4):
+                    for b in range(-8, 10, 4):
+                        d.rectangle((x + a, y + b, x + a + 1, y + b + 1), col(-114))
+                        h.rectangle((x + a, y + b, x + a + 1, y + b + 1), 230)
+            for t in (1.83, 2.45, 3.08, 3.71, 4.33, 4.93, 5.46):
+                hatch(-5.25 - (t - 1.83) * 0.19, sign * t, 17, 12, -9)
+            seam([xy(-6.31, sign * t) for t in (1.5, 6.29)], 3)
+            for i in range(43):
+                x, y = xy(-6.36, sign * (1.56 + i * 0.109))
+                d.ellipse((x - 1, y - 1, x + 1, y + 1), col(-73))
+                h.ellipse((x - 1, y - 1, x + 1, y + 1), 164)
+            for j in range(4):
+                x, y = xy(-4.9 + j * 1.31, sign * 1.24)
+                d.line((x - 53, y, x + 53, y), col(-49), 2)
+                d.text((x - 19, y + 3), "NO STEP", col(-77), font(12))
+            for i in range(3):
+                hatch(-2.6 + i * 1.39, sign * 0.245 + 0.06, 48, 12, 5 - i * 6)
+        hatch(-5.48, 0.051, 64, 19, -13)
+        hatch(1.48, 0.058, 57, 25, -7)
+        x, y = xy(1.49, 0.058)
+        for r in (20, 14):
+            d.ellipse((x - r, y - r, x + r, y + r), col(-28), col(-67), 2)
+            h.ellipse((x - r, y - r, x + r, y + r), outline=195, width=2)
+        d.line((x - 7, y, x + 7, y), col(15), 3)
+
     g = np.asarray(groove, dtype="f") / 255
     ao = np.asarray(groove.filter(ImageFilter.GaussianBlur(5)), dtype="f") / 255
     grain = noise(n, n)
     wear = noise(n, 35) + 0.5 * noise(n, 173)
     streak = noise(n, 23, 720)
     val = grain * 3 + wear * 3.8 + streak * 2 - ao * 59
+    if k == "J20":
+        # Heat staining and runoff intensify towards the trailing edge.
+        y, x = np.ogrid[:n, :n]
+        engines = np.exp(-(((np.abs(y - 1019) - 69) / 49) ** 4)) * np.clip((415 - x) / 271, 0, 1)
+        val += engines * (streak * 8 - 33) + wear * 1.3 - ao * 22
+        rolled = np.asarray(groove.filter(ImageFilter.GaussianBlur(0.86)), dtype="f") / 255
+        relief = 0.026 * grain + 0.019 * streak - 0.52 * g - 0.52 * rolled - 0.19 * ao
+        save("Jet_J20_Normal", normals(relief))
     save("Jet_" + k + "_Albedo", np.asarray(img) + val[:, :, None])
     save(
         "Jet_" + k + "_ORM",
@@ -235,7 +309,7 @@ def hull(k):
     )
     if k == "J20":
         # Common fastener relief. Per-profile seams are in the paint and ORM.
-        micro = normals(grain * 0.016 + streak * 0.022 - (g == np.float32(75 / 255)) * 0.18, 1.35)
+        micro = normals(grain * 0.016 + streak * 0.022 - (shared == 75) * 0.18, 1.35)
         save("Jet_Shared_Normal", micro)
     print(k, flush=True)
 
