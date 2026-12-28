@@ -195,23 +195,23 @@ void ATypeceptorEnemy::InitializeEnemy(
 		const float SideSign = (InFormationOffset.Y >= 0.0f) ? 1.0f : -1.0f;
 		if (InKind != ETypeceptorEnemyKind::EWJammer && FMath::FRand() < 0.52f)
 		{
-			// High-speed wing overtake from rear flank, decelerating smoothly into forward combat slot
-			St.CurrentRelPos = FVector(-1650.0f, SideSign * FMath::FRandRange(1200.0f, 1850.0f), InFormationOffset.Z + FMath::FRandRange(-120.0f, 180.0f));
-			St.CurrentRelVel = FVector(4600.0f, -SideSign * 420.0f, 0.0f);
+			// High-speed wing overtake from rear flank, decelerating smoothly into distant forward combat slot
+			St.CurrentRelPos = FVector(-1200.0f, SideSign * FMath::FRandRange(1650.0f, 2450.0f), InFormationOffset.Z + FMath::FRandRange(-160.0f, 220.0f));
+			St.CurrentRelVel = FVector(7800.0f, -SideSign * 520.0f, 0.0f);
 		}
 		else
 		{
 			// Shallow tactical descent from high cloud deck ahead, banking cleanly into slot
-			St.CurrentRelPos = InFormationOffset + FVector(3400.0f, SideSign * 1150.0f, 1650.0f);
-			St.CurrentRelVel = FVector(-1850.0f, -SideSign * 620.0f, -780.0f);
+			St.CurrentRelPos = InFormationOffset + FVector(4600.0f, SideSign * 1650.0f, 2100.0f);
+			St.CurrentRelVel = FVector(-2450.0f, -SideSign * 780.0f, -920.0f);
 		}
 		St.bKinematicsInitialized = true;
 	}
 	else if (InKind == ETypeceptorEnemyKind::SwarmDrone)
 	{
-		// F-16C enters ahead in same +X direction and begins tactical scissors closure
-		St.CurrentRelPos = InFormationOffset + FVector(1600.0f, 0.0f, 260.0f);
-		St.CurrentRelVel = FVector(-650.0f, 0.0f, -120.0f);
+		// F-16C enters far ahead in same +X direction and begins tactical scissors closure
+		St.CurrentRelPos = InFormationOffset + FVector(2600.0f, 0.0f, 340.0f);
+		St.CurrentRelVel = FVector(-850.0f, 0.0f, -140.0f);
 		St.bKinematicsInitialized = true;
 	}
 	else
@@ -489,14 +489,14 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		ApproachProgress += ScaledDt / FMath::Max(8.0f, CloseDuration);
 		const float T = FMath::Clamp(ApproachProgress, 0.0f, 1.0f);
 
-		// Periodically switches left/right scissors crossover lane while bleeding speed to close into gun range ahead of player
-		const float ScissorsPeriod = 4.2f;
+		// Periodically switches left/right scissors crossover lane while closing to medium gun range (never crowding cockpit!)
+		const float ScissorsPeriod = 4.4f;
 		const int32 ScissorsLeg = FMath::FloorToInt((LifeTime + PhaseSeed) / ScissorsPeriod);
 		const float LegSign = (ScissorsLeg % 2 == 0) ? 1.0f : -1.0f;
-		const float ScissorsWidth = FMath::Lerp(780.0f, 360.0f, T) * LateralViewportScale;
-		const float TargetX = FMath::Lerp(FMath::Max(3800.0f, FormationOffset.X), 1180.0f, T);
-		const float TargetY = FMath::Clamp(FormationOffset.Y * (1.0f - T * 0.65f) + LegSign * ScissorsWidth, -1550.0f * LateralViewportScale, 1550.0f * LateralViewportScale);
-		const float TargetZ = FMath::Lerp(FormationOffset.Z, 280.0f, T) + ((ScissorsLeg % 3 == 0) ? 110.0f : -55.0f);
+		const float ScissorsWidth = FMath::Lerp(1250.0f, 580.0f, T) * LateralViewportScale;
+		const float TargetX = FMath::Lerp(FMath::Max(8200.0f, FormationOffset.X), 2950.0f, T);
+		const float TargetY = FMath::Clamp(FormationOffset.Y * (1.0f - T * 0.65f) + LegSign * ScissorsWidth, -2450.0f * LateralViewportScale, 2450.0f * LateralViewportScale);
+		const float TargetZ = FMath::Lerp(FormationOffset.Z, 440.0f, T) + ((ScissorsLeg % 3 == 0) ? 145.0f : -75.0f);
 		St.TargetWaypoint = FVector(TargetX, TargetY, TargetZ);
 
 		const float Kp = 2.8f;
@@ -535,60 +535,60 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 	float ExtraAoA = 7.2f;
 	float HoldMinSec = 3.0f;
 	float HoldMaxSec = 5.4f;
-	float LateralSpan = 560.0f * LateralViewportScale;
-	float VerticalSpan = 190.0f;
-	float DepthSpan = 340.0f;
+	float LateralSpan = 860.0f * LateralViewportScale;
+	float VerticalSpan = 280.0f;
+	float DepthSpan = 620.0f;
 
 	if (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss)
 	{
 		SpringKp = 0.42f;
-		MaxAccel = 380.0f;
+		MaxAccel = 460.0f;
 		MaxBankDeg = 11.0f;
 		RollResponse = 2.2f;
 		TrimAoA = 1.4f;
 		ExtraAoA = 2.0f;
 		HoldMinSec = 6.5f;
 		HoldMaxSec = 9.5f;
-		LateralSpan = 320.0f * LateralViewportScale;
-		VerticalSpan = 65.0f;
-		DepthSpan = 140.0f;
+		LateralSpan = 520.0f * LateralViewportScale;
+		VerticalSpan = 95.0f;
+		DepthSpan = 260.0f;
 	}
 	else if (EnemyKind == ETypeceptorEnemyKind::EWJammer)
 	{
 		SpringKp = 0.85f;
-		MaxAccel = 720.0f;
+		MaxAccel = 860.0f;
 		MaxBankDeg = 24.0f;
 		RollResponse = 3.4f;
 		TrimAoA = 2.0f;
 		ExtraAoA = 3.2f;
 		HoldMinSec = 4.8f;
 		HoldMaxSec = 7.2f;
-		LateralSpan = 540.0f * LateralViewportScale;
-		VerticalSpan = 55.0f; // AWACS holds radar altitude level!
-		DepthSpan = 190.0f;
+		LateralSpan = 840.0f * LateralViewportScale;
+		VerticalSpan = 80.0f; // AWACS holds radar altitude level!
+		DepthSpan = 340.0f;
 	}
 	else if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship)
 	{
 		SpringKp = 1.35f;
-		MaxAccel = 1350.0f;
+		MaxAccel = 1550.0f;
 		MaxBankDeg = 46.0f;
 		RollResponse = 4.6f;
 		TrimAoA = 2.0f;
 		ExtraAoA = 5.8f;
 		HoldMinSec = 3.8f;
 		HoldMaxSec = 6.2f;
-		LateralSpan = 480.0f * LateralViewportScale;
-		VerticalSpan = 155.0f;
-		DepthSpan = 260.0f;
+		LateralSpan = 740.0f * LateralViewportScale;
+		VerticalSpan = 230.0f;
+		DepthSpan = 460.0f;
 	}
 
-	const float SafeMaxAbsY = (bPortrait ? 1320.0f : 2250.0f);
+	const float SafeMaxAbsY = (bPortrait ? 2350.0f : 4050.0f);
 	auto ClampToFrustumSafeBox = [&](const FVector& Candidate) -> FVector
 	{
 		return FVector(
-			FMath::Clamp(Candidate.X, 3400.0f, 6800.0f),
+			FMath::Clamp(Candidate.X, 6800.0f, 13200.0f),
 			FMath::Clamp(Candidate.Y, -SafeMaxAbsY, SafeMaxAbsY),
-			FMath::Clamp(Candidate.Z, 190.0f, 1080.0f));
+			FMath::Clamp(Candidate.Z, 340.0f, 1850.0f));
 	};
 
 	// Reactive Defensive BFM Break Turn: when player radar/typing begins locking onto an agile fighter, pilot executes a crisp banked break!
@@ -607,9 +607,9 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 			? -FMath::Sign(St.CurrentRelPos.Y)
 			: ((FMath::FRand() >= 0.5f) ? 1.0f : -1.0f);
 		const FVector BreakTarget(
-			FormationOffset.X + FMath::FRandRange(-220.0f, 280.0f),
-			St.CurrentRelPos.Y + BreakSign * FMath::FRandRange(540.0f, 820.0f) * LateralViewportScale,
-			St.CurrentRelPos.Z + FMath::FRandRange(-110.0f, 185.0f));
+			FormationOffset.X + FMath::FRandRange(-420.0f, 520.0f),
+			St.CurrentRelPos.Y + BreakSign * FMath::FRandRange(860.0f, 1320.0f) * LateralViewportScale,
+			St.CurrentRelPos.Z + FMath::FRandRange(-165.0f, 260.0f));
 		St.TargetWaypoint = ClampToFrustumSafeBox(BreakTarget);
 	}
 	St.LastSeenMatchedChars = CurMatched;

@@ -767,7 +767,7 @@ void ATypeceptorGameMode::StartNextWave()
 		WaveTotalQuota = 1 + BossSockets.Num() + EscortCount;
 		WaveMaxConcurrent = 3; // Boss + up to 2 active escort aircraft at a time
 
-		ATypeceptorEnemy* Boss = SpawnEnemyUnit(ETypeceptorEnemyKind::ArsenalBoss, FVector(6400.0f, 0.0f, 680.0f));
+		ATypeceptorEnemy* Boss = SpawnEnemyUnit(ETypeceptorEnemyKind::ArsenalBoss, FVector(11500.0f, 0.0f, 1050.0f));
 		WaveSpawnedCount++;
 		if (Boss)
 		{
@@ -866,10 +866,11 @@ void ATypeceptorGameMode::SpawnNextReinforcementAircraft(int32 SlotHint)
 		return;
 	}
 
-	// 5 well-separated dogfight lanes so reinforcements spread naturally across the forward sky!
-	static const float LaneY[5] = { -1950.0f, 1950.0f, 0.0f, -1100.0f, 1100.0f };
-	static const float LaneZ[5] = { 340.0f, 420.0f, 640.0f, 760.0f, 720.0f };
-	static const float LaneX[5] = { 4450.0f, 4700.0f, 5150.0f, 4850.0f, 5300.0f };
+	// 5 well-separated mid/long-range BVR-to-WVR dogfight lanes across the forward sky!
+	// Perspective-scaled Y & Z keep screen spread wide and clean while 3D aircraft fly at realistic combat range.
+	static const float LaneY[5] = { -3350.0f, 3350.0f, 0.0f, -1900.0f, 1900.0f };
+	static const float LaneZ[5] = { 480.0f, 620.0f, 980.0f, 1180.0f, 1100.0f };
+	static const float LaneX[5] = { 8600.0f, 9100.0f, 10200.0f, 9550.0f, 10600.0f };
 
 	bool bPortraitViewport = false;
 	if (GEngine && GEngine->GameViewport)
@@ -880,12 +881,12 @@ void ATypeceptorGameMode::SpawnNextReinforcementAircraft(int32 SlotHint)
 	}
 
 	const float LateralScale = bPortraitViewport ? 0.56f : 1.0f;
-	const float VerticalBoost = bPortraitViewport ? 180.0f : 0.0f;
+	const float VerticalBoost = bPortraitViewport ? 280.0f : 0.0f;
 	const int32 Lane = FMath::Abs(ReinforceLaneCounter++) % 5;
 	FVector Offset(
-		LaneX[Lane] + FMath::FRandRange(-180.f, 220.f),
-		(LaneY[Lane] + FMath::FRandRange(-160.f, 160.f)) * LateralScale,
-		LaneZ[Lane] + VerticalBoost + FMath::FRandRange(-60.f, 80.f));
+		LaneX[Lane] + FMath::FRandRange(-280.f, 340.f),
+		(LaneY[Lane] + FMath::FRandRange(-240.f, 240.f)) * LateralScale,
+		LaneZ[Lane] + VerticalBoost + FMath::FRandRange(-85.f, 110.f));
 
 	int32 NumActiveHeavy = 0;
 	int32 NumActiveJammer = 0;

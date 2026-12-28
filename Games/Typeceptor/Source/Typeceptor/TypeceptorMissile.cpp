@@ -452,7 +452,7 @@ void ATypeceptorMissile::LaunchAtTarget(ATypeceptorEnemy* InTarget, float InBase
 {
 	LockedTarget = InTarget;
 	bHighExplosive = bInHighExplosive;
-	MissileSpeed = (InBaseForwardSpeed + 16500.0f) * InSpeedMultiplier;
+	MissileSpeed = (InBaseForwardSpeed + 26500.0f) * InSpeedMultiplier;
 	TurnRateDeg = 360.0f * InSpeedMultiplier;
 
 	const FTypeceptorAssetCache& Assets = FTypeceptorAssetCache::Get();
@@ -521,8 +521,8 @@ void ATypeceptorMissile::Tick(float DeltaTime)
 	const FVector ToTarget = LastKnownTargetPos - MyLoc;
 	const float DistSq = ToTarget.SizeSquared();
 
-	const float HitRadius = 340.0f + FlightAge * 210.0f;
-	if (DistSq <= HitRadius * HitRadius || FlightAge >= 3.0f)
+	const float HitRadius = 380.0f + FlightAge * 240.0f;
+	if (DistSq <= HitRadius * HitRadius || FlightAge >= 3.6f)
 	{
 		DetonateAt(LastKnownTargetPos);
 		return;
@@ -575,7 +575,7 @@ void ATypeceptorMissile::DetonateAt(const FVector& DetonationLoc)
 		ActiveSmokeTrail->DetachAndFade();
 	}
 
-	float BlastScale = bHighExplosive ? 1.55f : 1.15f;
+	float BlastScale = (bHighExplosive ? 1.55f : 1.15f) * 1.28f;
 	FLinearColor BlastColor(1.0f, 0.55f, 0.14f);
 
 	if (LockedTarget.IsValid())

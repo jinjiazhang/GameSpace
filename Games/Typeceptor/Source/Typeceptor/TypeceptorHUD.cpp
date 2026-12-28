@@ -600,14 +600,14 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		Entry.LockState = GM->EvaluateEnemyLockState(Enemy);
 		Entry.Col = FLinearColor(0.26f, 1.0f, 0.65f, 0.98f);
 		Entry.ReticleTex = TexReticleScan;
-		Entry.ReticleSize = 104.0f * UiScale;
+		Entry.ReticleSize = 86.0f * UiScale;
 		Entry.FontPt = 30;
 
 		if (Enemy->EnemyKind == ETypeceptorEnemyKind::HeavyGunship || Enemy->EnemyKind == ETypeceptorEnemyKind::EWJammer
 			|| Enemy->EnemyKind == ETypeceptorEnemyKind::ArsenalBoss || Enemy->EnemyKind == ETypeceptorEnemyKind::BossSubPart)
 		{
 			Entry.ReticleTex = TexReticleHex ? TexReticleHex : TexReticleScan;
-			Entry.ReticleSize = 122.0f * UiScale;
+			Entry.ReticleSize = 104.0f * UiScale;
 			Entry.FontPt = 31;
 			if (Enemy->EnemyKind == ETypeceptorEnemyKind::EWJammer)
 			{
@@ -618,7 +618,7 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		if (Enemy->EnemyKind == ETypeceptorEnemyKind::IncomingMissile && Entry.LockState == ETypeceptorLockState::Scanning)
 		{
 			Entry.Col = FLinearColor(1.0f, 0.36f, 0.16f, 1.0f);
-			Entry.ReticleSize = (94.0f + 10.0f * Pulse) * UiScale;
+			Entry.ReticleSize = (84.0f + 10.0f * Pulse) * UiScale;
 			Entry.FontPt = 29;
 		}
 
@@ -627,7 +627,7 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		case ETypeceptorLockState::Matching:
 			Entry.Col = FLinearColor(1.0f, 0.80f, 0.16f, 1.0f);
 			if (TexReticleMatch) Entry.ReticleTex = TexReticleMatch;
-			Entry.ReticleSize = 118.0f * UiScale;
+			Entry.ReticleSize = 98.0f * UiScale;
 			Entry.MatchedChars = Buffer.Len();
 			Entry.FontPt = 33;
 			break;
@@ -635,14 +635,14 @@ void ATypeceptorHUD::DrawEnemyTargetsAndWarnings(ATypeceptorGameMode* GM, float 
 		case ETypeceptorLockState::Locked:
 			Entry.Col = FLinearColor(1.0f, 0.24f, 0.24f, 1.0f);
 			if (TexReticleLock) Entry.ReticleTex = TexReticleLock;
-			Entry.ReticleSize = (128.0f - 10.0f * Pulse) * UiScale;
+			Entry.ReticleSize = (108.0f - 10.0f * Pulse) * UiScale;
 			Entry.MatchedChars = Enemy->AssignedWord.Len();
 			Entry.FontPt = 36;
 			break;
 
 		case ETypeceptorLockState::Inbound:
 			Entry.Col = FLinearColor(0.55f, 0.68f, 0.78f, 0.65f);
-			Entry.ReticleSize = 72.0f * UiScale;
+			Entry.ReticleSize = 62.0f * UiScale;
 			Entry.FontPt = 18;
 			break;
 
