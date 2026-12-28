@@ -1,5 +1,6 @@
 #include "TypeceptorPlayerController.h"
 #include "TypeceptorGameMode.h"
+#include "TypeceptorJetPawn.h"
 #include "TypeceptorHUD.h"
 #include "InputCoreTypes.h"
 #include "Components/InputComponent.h"
@@ -64,6 +65,8 @@ void ATypeceptorPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &ATypeceptorPlayerController::HandleSpaceKey);
 	InputComponent->BindKey(EKeys::BackSpace, IE_Pressed, this, &ATypeceptorPlayerController::HandleBackspaceKey);
 	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATypeceptorPlayerController::HandleClearKey);
+	InputComponent->BindKey(EKeys::F1, IE_Pressed, this, &ATypeceptorPlayerController::HandleToggleCameraKey);
+	InputComponent->BindKey(EKeys::F2, IE_Pressed, this, &ATypeceptorPlayerController::HandleToggleVirtualKeyboardKey);
 
 	// Direct 1 / 2 / 3 shortcut keys for instant Chinese upgrade card selection!
 	static const FKey ChoiceKeys[6] = {
@@ -140,6 +143,28 @@ void ATypeceptorPlayerController::HandleClearKey()
 		{
 			GM->OnClearBufferPressed();
 		}
+	}
+}
+
+void ATypeceptorPlayerController::HandleToggleCameraKey()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (ATypeceptorGameMode* GM = World->GetAuthGameMode<ATypeceptorGameMode>())
+		{
+			if (ATypeceptorJetPawn* Jet = GM->GetPlayerJet())
+			{
+				Jet->ToggleCameraView();
+			}
+		}
+	}
+}
+
+void ATypeceptorPlayerController::HandleToggleVirtualKeyboardKey()
+{
+	if (ATypeceptorHUD* TypeHUD = Cast<ATypeceptorHUD>(GetHUD()))
+	{
+		TypeHUD->ToggleVirtualKeyboard();
 	}
 }
 

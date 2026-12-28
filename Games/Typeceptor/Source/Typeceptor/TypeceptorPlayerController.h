@@ -29,6 +29,8 @@ private:
 	void HandleSpaceKey();
 	void HandleBackspaceKey();
 	void HandleClearKey();
+	void HandleToggleCameraKey();
+	void HandleToggleVirtualKeyboardKey();
 	void HandleLeftMouseClick();
 
 	double LastTouchPressTime = -10.0;

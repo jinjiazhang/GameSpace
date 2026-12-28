@@ -48,6 +48,11 @@ public:
 	/** Returns current visual roll angle (deg) for immersive HUD horizon banking. */
 	float GetCurrentVisualRollDeg() const;
 
+	/** First-person cockpit HUD view vs third-person chase camera view (defaults to first-person). */
+	bool IsFirstPersonView() const { return bFirstPersonView; }
+	void SetFirstPersonView(bool bEnableFirstPerson);
+	void ToggleCameraView();
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Jet")
 	TObjectPtr<USceneComponent> FlightRoot;
 
@@ -86,4 +91,5 @@ private:
 	float ShieldFlashAlpha = 0.0f;
 	float TargetIntensity = 0.0f;
 	float SmoothedIntensity = 0.0f;
+	bool bFirstPersonView = true;
 };

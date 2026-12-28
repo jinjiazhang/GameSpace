@@ -278,6 +278,7 @@ void ATypeceptorHUD::DrawHUD()
 	if (GM->GetGamePhase() == ETypeceptorGamePhase::Combat)
 	{
 		ATypeceptorJetPawn* Jet = GM->GetPlayerJet();
+		const bool bFirstPerson = !Jet || Jet->IsFirstPersonView();
 		const float RollDeg = Jet ? Jet->GetCurrentVisualRollDeg() : 0.0f;
 		const float BankRad = FMath::DegreesToRadians(-RollDeg * 0.45f);
 		const float CosR = FMath::Cos(BankRad);
@@ -285,7 +286,7 @@ void ATypeceptorHUD::DrawHUD()
 		const FVector2D ScreenMid(W * 0.5f, bIsPortraitLayout ? (TopReservedHeight + (H - TopReservedHeight - BottomReservedHeight) * 0.52f) : (H * 0.49f));
 
 		// Subtle translucent cyan fighter pitch/roll horizon bars on left & right wings of HUD
-		const FColor HorizonCol = FLinearColor(0.18f, 0.90f, 1.0f, 0.28f).ToFColor(true);
+		const FColor HorizonCol = FLinearColor(0.18f, 0.90f, 1.0f, bFirstPerson ? 0.36f : 0.28f).ToFColor(true);
 		const float HorizonInner = bIsPortraitLayout ? 190.f * UiScale : 310.f * UiScale;
 		const float HorizonOuter = bIsPortraitLayout ? 255.f * UiScale : 395.f * UiScale;
 		for (int32 Side = -1; Side <= 1; Side += 2)
@@ -300,6 +301,43 @@ void ATypeceptorHUD::DrawHUD()
 			const FVector2D A = RotPt(P0), B = RotPt(P1), C = RotPt(P2);
 			Draw2DLine(A.X, A.Y, B.X, B.Y, HorizonCol);
 			Draw2DLine(A.X, A.Y, C.X, C.Y, HorizonCol);
+
+			if (bFirstPerson)
+			{
+				// Upper & lower holographic pitch ladder rungs (+/- 10 deg) exclusive to 1st-person cockpit HUD!
+				for (int32 PitchStep = -1; PitchStep <= 1; PitchStep += 2)
+				{
+					const float RungY = PitchStep * (bIsPortraitLayout ? 92.f : 110.f) * UiScale;
+					const FVector2D R0Pt = RotPt(FVector2D(Side * (HorizonInner * 0.82f), RungY));
+					const FVector2D R1Pt = RotPt(FVector2D(Side * (HorizonInner * 0.82f + 46.f * UiScale), RungY));
+					const FVector2D R2Pt = RotPt(FVector2D(Side * (HorizonInner * 0.82f), RungY - PitchStep * 10.f * UiScale));
+					Draw2DLine(R0Pt.X, R0Pt.Y, R1Pt.X, R1Pt.Y, HorizonCol);
+					Draw2DLine(R0Pt.X, R0Pt.Y, R2Pt.X, R2Pt.Y, HorizonCol);
+				}
+			}
+		}
+
+		if (bFirstPerson)
+		{
+			// Center holographic boresight / flight-path marker (subtle so it never obscures enemy words!)
+			const FColor BoreCol = FLinearColor(0.22f, 1.0f, 0.78f, 0.34f).ToFColor(true);
+			const float BoreR = 9.0f * UiScale;
+			const float BoreWing = 22.0f * UiScale;
+			Draw2DLine(ScreenMid.X - BoreR - BoreWing, ScreenMid.Y, ScreenMid.X - BoreR, ScreenMid.Y, BoreCol);
+			Draw2DLine(ScreenMid.X + BoreR, ScreenMid.Y, ScreenMid.X + BoreR + BoreWing, ScreenMid.Y, BoreCol);
+			Draw2DLine(ScreenMid.X, ScreenMid.Y - BoreR - 10.f * UiScale, ScreenMid.X, ScreenMid.Y - BoreR, BoreCol);
+			Draw2DLine(ScreenMid.X - BoreR, ScreenMid.Y - BoreR, ScreenMid.X + BoreR, ScreenMid.Y - BoreR, BoreCol);
+			Draw2DLine(ScreenMid.X - BoreR, ScreenMid.Y + BoreR, ScreenMid.X + BoreR, ScreenMid.Y + BoreR, BoreCol);
+			Draw2DLine(ScreenMid.X - BoreR, ScreenMid.Y - BoreR, ScreenMid.X - BoreR, ScreenMid.Y + BoreR, BoreCol);
+			Draw2DLine(ScreenMid.X + BoreR, ScreenMid.Y - BoreR, ScreenMid.X + BoreR, ScreenMid.Y + BoreR, BoreCol);
+
+			// Holographic magnetic heading tape at top of cockpit glass
+			const int32 HeadingDeg = (90 + FMath::RoundToInt(RollDeg * 0.35f) + 360) % 360;
+			const FString HdgStr = FString::Printf(TEXT("航向 %03d°  |  高度 1850m"), HeadingDeg);
+			const FVector2D HdgSz = MeasureVectorText(HdgStr, 11, 0.4f, false);
+			const float HdgY = bIsPortraitLayout ? InstrumentY : TopReservedHeight + 4.0f * UiScale;
+			DrawVectorText(HdgStr, W * 0.5f - HdgSz.X * 0.5f, HdgY, 11, FLinearColor(0.32f, 0.96f, 0.84f, 0.78f), true, 0.4f, false);
+			Draw2DLine(W * 0.5f - 85.f * UiScale, HdgY + HdgSz.Y + 3.f * UiScale, W * 0.5f + 85.f * UiScale, HdgY + HdgSz.Y + 3.f * UiScale, BoreCol);
 		}
 
 		// Peripheral radial Mach speed ticks along outer screen edges during high-G / high-combo / focus overdrive!
@@ -825,12 +863,53 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 		});
 	}
 
-	// Toggleable Virtual Keyboard button (symmetric to Flare Pod on landscape, compact utility bar above deck on portrait)
+	ATypeceptorJetPawn* PlayerJet = GM->GetPlayerJet();
+	const bool bIsFirstPerson = !PlayerJet || PlayerJet->IsFirstPersonView();
+	const float PortraitBtnGap = 8.0f * UiScale;
+	const float PortraitThirdW = (BarW - PortraitBtnGap * 2.0f) / 3.0f;
+
+	// Camera View Toggle Button (1st Person Cockpit HUD <-> 3rd Person Chase View) + Virtual Keyboard Toggle Button
 	{
-		const float KbBtnW = bIsPortraitLayout ? 148.0f * UiScale : 138.0f * UiScale;
-		const float KbBtnH = bIsPortraitLayout ? 38.0f * UiScale : 84.0f * UiScale;
-		const float KbBtnX = bIsPortraitLayout ? BarX : (BarX - KbBtnW - 14.0f * UiScale);
-		const float KbBtnY = bIsPortraitLayout ? (BarY - KbBtnH - 8.0f * UiScale) : (BarY + 6.0f * UiScale);
+		const float LeftColW = 148.0f * UiScale;
+		const float LeftColX = BarX - LeftColW - 14.0f * UiScale;
+
+		// 1) Camera Perspective Switch Button (Defaults to 1st-Person!)
+		const float CamBtnW = bIsPortraitLayout ? PortraitThirdW : LeftColW;
+		const float CamBtnH = bIsPortraitLayout ? (38.0f * UiScale) : (39.0f * UiScale);
+		const float CamBtnX = bIsPortraitLayout ? (BarX + PortraitThirdW + PortraitBtnGap) : LeftColX;
+		const float CamBtnY = bIsPortraitLayout ? (BarY - CamBtnH - 8.0f * UiScale) : (BarY + 6.0f * UiScale);
+		const FBox2D CamBtnBox(FVector2D(CamBtnX, CamBtnY), FVector2D(CamBtnX + CamBtnW, CamBtnY + CamBtnH));
+		const bool bCamHov = bHasMouse && CamBtnBox.IsInside(MousePos);
+
+		const FLinearColor CamTone = bIsFirstPerson ? FLinearColor(0.26f, 0.98f, 0.78f) : FLinearColor(0.38f, 0.84f, 1.0f);
+		const FLinearColor CamCol = bCamHov ? FLinearColor::White : CamTone;
+		const FLinearColor CamBg = bCamHov
+			? FLinearColor(0.14f, 0.28f, 0.34f, 0.96f)
+			: FLinearColor(0.02f, 0.08f, 0.13f, 0.92f);
+
+		DrawBoxWithBorder(CamBtnBox.Min.X, CamBtnBox.Min.Y, CamBtnW, CamBtnH, CamBg, CamCol, bCamHov ? 2.5f : 1.8f);
+		const FString CamLbl = bIsPortraitLayout
+			? (bIsFirstPerson ? TEXT("视角：第一人称") : TEXT("视角：第三人称"))
+			: (bIsFirstPerson ? TEXT("视角：第一人称 (F1)") : TEXT("视角：第三人称 (F1)"));
+		const FVector2D CamSz = MeasureVectorText(CamLbl, 12, 0.2f, false);
+		DrawVectorText(CamLbl, CamBtnBox.GetCenter().X - CamSz.X * 0.5f, CamBtnBox.GetCenter().Y - CamSz.Y * 0.5f, 12, CamCol, true, 0.2f, false);
+
+		RegisterButton(CamBtnBox, [GM]()
+		{
+			if (GM)
+			{
+				if (ATypeceptorJetPawn* Jet = GM->GetPlayerJet())
+				{
+					Jet->ToggleCameraView();
+				}
+			}
+		});
+
+		// 2) Virtual Keyboard Toggle Button
+		const float KbBtnW = bIsPortraitLayout ? PortraitThirdW : LeftColW;
+		const float KbBtnH = bIsPortraitLayout ? (38.0f * UiScale) : (39.0f * UiScale);
+		const float KbBtnX = bIsPortraitLayout ? BarX : LeftColX;
+		const float KbBtnY = bIsPortraitLayout ? (BarY - KbBtnH - 8.0f * UiScale) : (BarY + 6.0f * UiScale + 45.0f * UiScale);
 		const FBox2D KbBtnBox(FVector2D(KbBtnX, KbBtnY), FVector2D(KbBtnX + KbBtnW, KbBtnY + KbBtnH));
 		const bool bKbHovered = bHasMouse && KbBtnBox.IsInside(MousePos);
 
@@ -842,22 +921,11 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 			: (bVirtualKeyboardEnabled ? FLinearColor(0.02f, 0.08f, 0.14f, 0.92f) : FLinearColor(0.01f, 0.04f, 0.07f, 0.78f));
 
 		DrawBoxWithBorder(KbBtnBox.Min.X, KbBtnBox.Min.Y, KbBtnW, KbBtnH, KbBg, KbCol, bKbHovered ? 2.5f : 1.8f);
-
-		if (bIsPortraitLayout)
-		{
-			const FString KbLbl = bVirtualKeyboardEnabled ? TEXT("虚拟键盘：开") : TEXT("虚拟键盘：关");
-			const FVector2D KbSz = MeasureVectorText(KbLbl, 13, 0.2f, false);
-			DrawVectorText(KbLbl, KbBtnBox.GetCenter().X - KbSz.X * 0.5f, KbBtnBox.GetCenter().Y - KbSz.Y * 0.5f, 13, KbCol, true, 0.2f, false);
-		}
-		else
-		{
-			const FString TopLbl = TEXT("虚拟键盘");
-			const FString StateLbl = bVirtualKeyboardEnabled ? TEXT("已开启 (点击关闭)") : TEXT("已关闭 (点击打开)");
-			const FVector2D TopSz = MeasureVectorText(TopLbl, 15, 0.3f, false);
-			const FVector2D StateSz = MeasureVectorText(StateLbl, 11, 0.1f, false);
-			DrawVectorText(TopLbl, KbBtnBox.GetCenter().X - TopSz.X * 0.5f, KbBtnBox.Min.Y + 18.0f * UiScale, 15, KbCol, true, 0.3f, false);
-			DrawVectorText(StateLbl, KbBtnBox.GetCenter().X - StateSz.X * 0.5f, KbBtnBox.Min.Y + 50.0f * UiScale, 11, KbCol, true, 0.1f, false);
-		}
+		const FString KbLbl = bIsPortraitLayout
+			? (bVirtualKeyboardEnabled ? TEXT("虚拟键盘：开") : TEXT("虚拟键盘：关"))
+			: (bVirtualKeyboardEnabled ? TEXT("虚拟键盘：开 (F2)") : TEXT("虚拟键盘：关 (F2)"));
+		const FVector2D KbSz = MeasureVectorText(KbLbl, 12, 0.2f, false);
+		DrawVectorText(KbLbl, KbBtnBox.GetCenter().X - KbSz.X * 0.5f, KbBtnBox.GetCenter().Y - KbSz.Y * 0.5f, 12, KbCol, true, 0.2f, false);
 
 		RegisterButton(KbBtnBox, [this]()
 		{
@@ -867,7 +935,7 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 	// Single Compact Realistic Emergency Countermeasure Pod (Flare ONLY — decoys incoming enemy missiles, never auto-kills fighters!)
 	{
-		const float PodW = bIsPortraitLayout ? 168.0f * UiScale : 148.0f * UiScale;
+		const float PodW = bIsPortraitLayout ? PortraitThirdW : 148.0f * UiScale;
 		const float PodH = bIsPortraitLayout ? 38.0f * UiScale : 84.0f * UiScale;
 		const float PodX = bIsPortraitLayout ? (BarX + BarW - PodW) : (BarX + BarW + 14.0f * UiScale);
 		const float PodY = bIsPortraitLayout ? (BarY - PodH - 8.0f * UiScale) : (BarY + 6.0f * UiScale);
@@ -882,7 +950,7 @@ void ATypeceptorHUD::DrawBottomFireControlDeck(ATypeceptorGameMode* GM, float W,
 
 		if (bIsPortraitLayout)
 		{
-			const FString FlareLbl = bReady ? TEXT("热诱弹 (flare) 就绪") : TEXT("热诱弹充能中");
+			const FString FlareLbl = bReady ? TEXT("热诱弹：就绪") : TEXT("热诱弹：充能");
 			const FVector2D FlSz = MeasureVectorText(FlareLbl, 12, 0.2f, false);
 			DrawVectorText(FlareLbl, PodBox.GetCenter().X - FlSz.X * 0.5f, PodBox.GetCenter().Y - FlSz.Y * 0.5f, 12, PodCol, true, 0.2f, false);
 		}

@@ -5,23 +5,40 @@
 #include "TypeceptorMissile.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
 	/**
-	 * External per-enemy dogfight agility & contrail state (preserves 100% binary UCLASS layout for Live Coding!).
+	 * Aerodynamic BFM (Basic Fighter Maneuvers) state per enemy aircraft.
+	 * Replaces Lissajous sine-wave jitter & uncoordinated yawing with authentic coordinated turns:
+	 *   1. Nose aligns strictly with true 3D airspeed vector + G-loaded Angle of Attack (zero crabbing/sideslip).
+	 *   2. Bank angle (phi) is driven by lateral centripetal acceleration atan2(a_y, a_z + g_eff) -> Roll-Before-Pull!
+	 *   3. Critically-damped waypoint transitions produce crisp military cruise holds, S-turns, Yo-Yos & defensive breaks.
 	 */
 	struct FEnemyDogfightState
 	{
-		FVector PrevLocalOffset = FVector::ZeroVector;
-		FVector EntryStartOffset = FVector::ZeroVector;
-		float EntryProgress = 1.0f;
-		bool bHasPrevOffset = false;
-		float JinkCooldown = 5.0f;
-		float JinkRollAlpha = -1.0f;
-		float JinkDir = 1.0f;
+		bool bKinematicsInitialized = false;
+		FVector CurrentRelPos = FVector::ZeroVector;
+		FVector CurrentRelVel = FVector::ZeroVector;
+		FVector SmoothedRelAcc = FVector::ZeroVector;
+		FVector TargetWaypoint = FVector::ZeroVector;
+
+		float SmoothedBankDeg = 0.0f;
+		float SmoothedAoADeg = 2.0f;
+
+		float ManeuverTimer = 2.5f;
+		float DefensiveBreakCooldown = 4.5f;
+		int32 LastSeenMatchedChars = 0;
+		int32 ManeuverCycle = 0;
+
+		// Missile trajectory state (Over-the-shoulder LOAL launch arc -> proportional navigation homing)
+		FVector MissileLaunchWorldPos = FVector::ZeroVector;
+		FVector MissilePrevWorldPos = FVector::ZeroVector;
 		FVector LastTrailPos = FVector::ZeroVector;
+		float MissileRollDeg = 0.0f;
 		TWeakObjectPtr<ATypeceptorSmokeTrailFX> RedMissileTrail;
 	};
 
@@ -37,6 +54,53 @@ namespace
 			}
 			GEnemyStates.Remove(Enemy);
 		}
+	}
+
+	bool IsPortraitGameViewport()
+	{
+		if (GEngine && GEngine->GameViewport)
+		{
+			FVector2D VpSize(1920.0f, 1080.0f);
+			GEngine->GameViewport->GetViewportSize(VpSize);
+			return (VpSize.Y > VpSize.X && VpSize.X > 1.0f);
+		}
+		return false;
+	}
+
+	/**
+	 * Computes true coordinated fixed-wing orientation quaternion from airspeed vector and relative acceleration:
+	 *   FinalQuat = PathOrientation(V_air) * Roll(BankPhi) * LocalPitchUp(AngleOfAttack)
+	 */
+	FQuat SolveCoordinatedFighterOrientation(
+		const FVector& AirspeedVec,
+		const FVector& RelAcc,
+		float MaxBankDeg,
+		float RollResponseRate,
+		float BaseTrimAoADeg,
+		float MaxExtraAoADeg,
+		float Dt,
+		float& InOutBankDeg,
+		float& InOutAoADeg)
+	{
+		constexpr float kEffectiveGravity = 1250.0f; // Tuned visual G-reference (cm/s^2) matching combat airspeed scale
+
+		const FVector ForwardDir = AirspeedVec.GetSafeNormal(SMALL_NUMBER, FVector::ForwardVector);
+		const FQuat PathQuat = ForwardDir.ToOrientationQuat();
+
+		const float EffectiveUpLift = FMath::Max(RelAcc.Z + kEffectiveGravity, kEffectiveGravity * 0.28f);
+		const float RawBankRad = FMath::Atan2(RelAcc.Y, EffectiveUpLift);
+		const float TargetBankDeg = FMath::Clamp(FMath::RadiansToDegrees(RawBankRad), -MaxBankDeg, MaxBankDeg);
+
+		const float TotalLiftAccel = FVector(0.0f, RelAcc.Y, EffectiveUpLift).Size();
+		const float GLoad = FMath::Max(1.0f, TotalLiftAccel / kEffectiveGravity);
+		const float TargetAoADeg = BaseTrimAoADeg + FMath::Clamp((GLoad - 1.0f) * 5.2f, 0.0f, MaxExtraAoADeg);
+
+		InOutBankDeg = FMath::FInterpTo(InOutBankDeg, TargetBankDeg, Dt, RollResponseRate);
+		InOutAoADeg = FMath::FInterpTo(InOutAoADeg, TargetAoADeg, Dt, 6.0f);
+
+		const FQuat BankQuat = FRotator(0.0f, 0.0f, InOutBankDeg).Quaternion();
+		const FQuat AoAQuat = FRotator(InOutAoADeg, 0.0f, 0.0f).Quaternion();
+		return PathQuat * BankQuat * AoAQuat;
 	}
 }
 
@@ -118,29 +182,43 @@ void ATypeceptorEnemy::InitializeEnemy(
 	UStaticMesh* ChosenMesh = Assets.EnemyInterceptorMesh;
 
 	FEnemyDogfightState& St = GEnemyStates.FindOrAdd(this);
-	St.JinkCooldown = FMath::FRandRange(3.5f, 7.5f);
-	St.JinkDir = (FMath::FRand() >= 0.5f) ? 1.0f : -1.0f;
+	St = FEnemyDogfightState();
+	St.TargetWaypoint = InFormationOffset;
+	St.ManeuverTimer = FMath::FRandRange(2.4f, 4.6f);
+	St.DefensiveBreakCooldown = FMath::FRandRange(2.0f, 4.5f);
+	St.ManeuverCycle = FMath::RandHelper(4);
+	St.MissileRollDeg = FMath::FRandRange(-25.0f, 25.0f);
 
-	// Dramatic cinematic squadron entrance: scream past player's wingtips from behind OR dive down out of high clouds!
+	// Authentic BFM squadron entry: high-speed wingman overtake OR descending high-cloud split-in with real initial velocity!
 	if (InKind == ETypeceptorEnemyKind::LightInterceptor || InKind == ETypeceptorEnemyKind::HeavyGunship || InKind == ETypeceptorEnemyKind::EWJammer)
 	{
-		St.EntryProgress = 0.0f;
 		const float SideSign = (InFormationOffset.Y >= 0.0f) ? 1.0f : -1.0f;
-		if (FMath::FRand() < 0.55f)
+		if (InKind != ETypeceptorEnemyKind::EWJammer && FMath::FRand() < 0.52f)
 		{
-			// High-speed wingtip overtake fly-in from behind camera!
-			St.EntryStartOffset = FVector(-2200.0f, SideSign * FMath::FRandRange(1350.0f, 2250.0f), FMath::FRandRange(220.0f, 780.0f));
+			// High-speed wing overtake from rear flank, decelerating smoothly into forward combat slot
+			St.CurrentRelPos = FVector(-1650.0f, SideSign * FMath::FRandRange(1200.0f, 1850.0f), InFormationOffset.Z + FMath::FRandRange(-120.0f, 180.0f));
+			St.CurrentRelVel = FVector(4600.0f, -SideSign * 420.0f, 0.0f);
 		}
 		else
 		{
-			// Steep dive down from upper cloud deck ahead!
-			St.EntryStartOffset = InFormationOffset + FVector(5200.0f, SideSign * 1650.0f, 2800.0f);
+			// Shallow tactical descent from high cloud deck ahead, banking cleanly into slot
+			St.CurrentRelPos = InFormationOffset + FVector(3400.0f, SideSign * 1150.0f, 1650.0f);
+			St.CurrentRelVel = FVector(-1850.0f, -SideSign * 620.0f, -780.0f);
 		}
+		St.bKinematicsInitialized = true;
+	}
+	else if (InKind == ETypeceptorEnemyKind::SwarmDrone)
+	{
+		// F-16C enters ahead in same +X direction and begins tactical scissors closure
+		St.CurrentRelPos = InFormationOffset + FVector(1600.0f, 0.0f, 260.0f);
+		St.CurrentRelVel = FVector(-650.0f, 0.0f, -120.0f);
+		St.bKinematicsInitialized = true;
 	}
 	else
 	{
-		St.EntryProgress = 1.0f;
-		St.EntryStartOffset = InFormationOffset;
+		St.CurrentRelPos = InFormationOffset;
+		St.CurrentRelVel = FVector::ZeroVector;
+		St.bKinematicsInitialized = true;
 	}
 
 	switch (EnemyKind)
@@ -164,6 +242,8 @@ void ATypeceptorEnemy::InitializeEnemy(
 		ChosenMesh = Assets.MissileMesh;
 		EnemyMesh->SetRelativeScale3D(FVector(1.65f));
 		CloseDuration = FMath::Max(9.5f, 14.5f - InWaveNumber * 0.30f);
+		St.MissileLaunchWorldPos = GetActorLocation();
+		St.MissilePrevWorldPos = GetActorLocation();
 		if (GetWorld())
 		{
 			FActorSpawnParameters TrailParams;
@@ -312,7 +392,9 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		EmpStunRemaining -= ClampedDt;
 		if (EnemyKind != ETypeceptorEnemyKind::BossSubPart)
 		{
-			SetActorLocation(PlayerJet->GetActorLocation() + FormationOffset + FVector(0.f, FMath::Sin(LifeTime * 48.f) * 24.f, FMath::Cos(LifeTime * 39.f) * 14.f));
+			FEnemyDogfightState& StunSt = GEnemyStates.FindOrAdd(this);
+			const FVector BasePos = StunSt.bKinematicsInitialized ? StunSt.CurrentRelPos : FormationOffset;
+			SetActorLocation(PlayerJet->GetActorLocation() + BasePos + FVector(0.f, FMath::Sin(LifeTime * 34.f) * 16.f, FMath::Cos(LifeTime * 29.f) * 10.f));
 		}
 		LifeTime += ClampedDt;
 		return;
@@ -320,10 +402,20 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 
 	LifeTime += ScaledDt;
 	const FVector JetPos = PlayerJet->GetActorLocation();
+	const float JetCruiseSpeed = FMath::Max(5000.0f, PlayerJet->CruiseSpeed);
+	const bool bPortrait = IsPortraitGameViewport();
+	const float LateralViewportScale = bPortrait ? 0.56f : 1.0f;
 	FEnemyDogfightState& St = GEnemyStates.FindOrAdd(this);
+	if (!St.bKinematicsInitialized)
+	{
+		St.CurrentRelPos = FormationOffset;
+		St.TargetWaypoint = FormationOffset;
+		St.bKinematicsInitialized = true;
+	}
 
-	// Dynamic enemy afterburner Mach-diamond flicker
-	const float FlamePulse = 0.94f + 0.14f * FMath::Sin(LifeTime * 56.0f + PhaseSeed);
+	// Dynamic enemy afterburner Mach-diamond flicker (scales slightly up when pulling G-loads!)
+	const float AccelBoost = FMath::Clamp(St.SmoothedRelAcc.Size() / 1800.0f, 0.0f, 0.28f);
+	const float FlamePulse = (0.94f + AccelBoost) + 0.08f * FMath::Sin(LifeTime * 56.0f + PhaseSeed);
 	if (ThrusterConeLeft && ThrusterConeLeft->IsVisible())
 	{
 		const float BaseL = (EnemyKind == ETypeceptorEnemyKind::IncomingMissile) ? 0.55f : 0.78f;
@@ -349,23 +441,35 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		return;
 	}
 
+	// 1. Over-the-Shoulder / Rear-Aspect Homing Missile (Roll-stabilized proportional navigation arc!)
 	if (EnemyKind == ETypeceptorEnemyKind::IncomingMissile)
 	{
 		ApproachProgress += ScaledDt / FMath::Max(1.5f, CloseDuration);
 		const float T = FMath::Clamp(ApproachProgress, 0.0f, 1.0f);
-		const float CorkscrewFade = 1.0f - T * 0.75f;
-		const FVector SpiralWeave(
-			0.0f,
-			FMath::Cos(LifeTime * 3.8f + PhaseSeed) * 190.0f * CorkscrewFade,
-			FMath::Sin(LifeTime * 3.8f + PhaseSeed) * 115.0f * CorkscrewFade);
 
-		const FVector CurrentWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(120.0f, 0.0f, 35.0f), T) + SpiralWeave;
-		const FVector DirToJet = (JetPos - CurrentWorld).GetSafeNormal();
-		FRotator MisRot = DirToJet.Rotation();
-		MisRot.Roll = LifeTime * 540.0f;
+		// Realistic LOAL launch loft & smooth proportional-navigation homing curve (no exaggerated corkscrew or drill spin)
+		const float LoftArcZ = FMath::Sin(T * PI) * 240.0f * (1.0f - T * 0.45f);
+		const float LeadArcY = FMath::Sin(T * PI) * FMath::Clamp(FormationOffset.Y * 0.16f, -220.0f, 220.0f);
+		const float EaseClose = FMath::InterpEaseIn(0.0f, 1.0f, T, 1.35f);
+
+		const FVector PlayerAimPos = JetPos + FVector(160.0f, 0.0f, 65.0f);
+		const FVector StartRel = FormationOffset;
+		const FVector CurrentWorld = FMath::Lerp(JetPos + StartRel, PlayerAimPos, EaseClose) + FVector(0.0f, LeadArcY, LoftArcZ);
+
+		// Missile body points strictly along its true flight tangent toward the player
+		FVector FlightTangent = (PlayerAimPos - CurrentWorld);
+		if (FlightTangent.SizeSquared() < 16.0f)
+		{
+			FlightTangent = -FVector::ForwardVector;
+		}
+		FRotator MisRot = FlightTangent.GetSafeNormal().Rotation();
+		St.MissileRollDeg += ScaledDt * 28.0f; // Gentle roll-stabilized fin trim, not a 540 deg/s drill!
+		MisRot.Roll = St.MissileRollDeg;
+
 		SetActorLocationAndRotation(CurrentWorld, MisRot);
+		St.MissilePrevWorldPos = CurrentWorld;
 
-		if (St.RedMissileTrail.IsValid() && FVector::DistSquared(CurrentWorld, St.LastTrailPos) >= FMath::Square(320.0f))
+		if (St.RedMissileTrail.IsValid() && FVector::DistSquared(CurrentWorld, St.LastTrailPos) >= FMath::Square(280.0f))
 		{
 			St.LastTrailPos = CurrentWorld;
 			St.RedMissileTrail->PushSamplePoint(CurrentWorld);
@@ -379,19 +483,37 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		return;
 	}
 
+	// 2. F-16C Fighting Falcon Close-In Scissors Dogfighter (Flies FORWARD in +X, closing via coordinated S-turns!)
 	if (EnemyKind == ETypeceptorEnemyKind::SwarmDrone)
 	{
 		ApproachProgress += ScaledDt / FMath::Max(8.0f, CloseDuration);
 		const float T = FMath::Clamp(ApproachProgress, 0.0f, 1.0f);
-		const float SwirlY = FMath::Sin(LifeTime * 2.35f + PhaseSeed) * 440.0f * (1.0f - T * 0.55f);
-		const float SwirlZ = FMath::Cos(LifeTime * 1.85f + PhaseSeed) * 210.0f * (1.0f - T * 0.55f);
-		const FVector TargetWorld = FMath::Lerp(JetPos + FormationOffset, JetPos + FVector(260.0f, 0.0f, 50.0f), T)
-			+ FVector(0.0f, SwirlY, SwirlZ);
 
-		const FVector MoveDir = (JetPos - TargetWorld).GetSafeNormal();
-		FRotator DroneRot = MoveDir.Rotation();
-		DroneRot.Roll = FMath::Cos(LifeTime * 2.35f + PhaseSeed) * 48.0f;
-		SetActorLocationAndRotation(TargetWorld, DroneRot);
+		// Periodically switches left/right scissors crossover lane while bleeding speed to close into gun range ahead of player
+		const float ScissorsPeriod = 4.2f;
+		const int32 ScissorsLeg = FMath::FloorToInt((LifeTime + PhaseSeed) / ScissorsPeriod);
+		const float LegSign = (ScissorsLeg % 2 == 0) ? 1.0f : -1.0f;
+		const float ScissorsWidth = FMath::Lerp(780.0f, 360.0f, T) * LateralViewportScale;
+		const float TargetX = FMath::Lerp(FMath::Max(3800.0f, FormationOffset.X), 1180.0f, T);
+		const float TargetY = FMath::Clamp(FormationOffset.Y * (1.0f - T * 0.65f) + LegSign * ScissorsWidth, -1550.0f * LateralViewportScale, 1550.0f * LateralViewportScale);
+		const float TargetZ = FMath::Lerp(FormationOffset.Z, 280.0f, T) + ((ScissorsLeg % 3 == 0) ? 110.0f : -55.0f);
+		St.TargetWaypoint = FVector(TargetX, TargetY, TargetZ);
+
+		const float Kp = 2.8f;
+		const float Kd = 2.0f * FMath::Sqrt(Kp); // Critically damped: zero oscillation!
+		const FVector RawAcc = ((St.TargetWaypoint - St.CurrentRelPos) * Kp - St.CurrentRelVel * Kd).GetClampedToMaxSize(2400.0f);
+
+		St.SmoothedRelAcc = FMath::VInterpTo(St.SmoothedRelAcc, RawAcc, ScaledDt, 5.2f);
+		St.CurrentRelVel += RawAcc * ScaledDt;
+		St.CurrentRelPos += St.CurrentRelVel * ScaledDt;
+
+		const FVector AirspeedVec(FMath::Max(4000.0f, JetCruiseSpeed + St.CurrentRelVel.X), St.CurrentRelVel.Y, St.CurrentRelVel.Z);
+		const FQuat FighterQuat = SolveCoordinatedFighterOrientation(
+			AirspeedVec, St.SmoothedRelAcc,
+			/*MaxBankDeg*/ 64.0f, /*RollRate*/ 6.8f, /*TrimAoA*/ 2.2f, /*MaxExtraAoA*/ 7.5f,
+			ScaledDt, St.SmoothedBankDeg, St.SmoothedAoADeg);
+
+		SetActorLocationAndRotation(JetPos + St.CurrentRelPos, FighterQuat);
 
 		if (ApproachProgress >= 1.0f && !bMissileInbound)
 		{
@@ -400,95 +522,154 @@ void ATypeceptorEnemy::Tick(float DeltaTime)
 		return;
 	}
 
-	// Thrilling High-G Dogfight Figure-8 & Banking Weaves!
-	// Keeps aircraft well inside the forward camera frustum while giving dramatic roll, pitch & evasive snap-rolls!
-	float AmpY = 580.0f;
-	float AmpZ = 215.0f;
-	float AmpX = 320.0f;
-	float Freq = 1.05f;
-	float MaxBankDeg = 48.0f;
+	// 3. Tactical BFM State Planner for Mainline Fixed-Wing Aircraft:
+	//    - Northrop B-2A Spirit (ArsenalBoss): Heavy flying-wing bomber, stately wide-radius shallow turns (<= 11 deg bank).
+	//    - E-2D Hawkeye AWACS (EWJammer): Smooth racetrack orbit at steady altitude (<= 24 deg bank).
+	//    - F-15EX Eagle II (HeavyGunship): Heavy twin-engine interceptor, sweeping coordinated turns (<= 46 deg bank).
+	//    - F-22A Raptor / Su-57 Felon (LightInterceptor): Agile 5th-gen air-superiority fighter with reactive defensive break turns (<= 66 deg bank)!
+	float SpringKp = 2.1f;
+	float MaxAccel = 1950.0f;
+	float MaxBankDeg = 64.0f;
+	float RollResponse = 6.4f;
+	float TrimAoA = 1.8f;
+	float ExtraAoA = 7.2f;
+	float HoldMinSec = 3.0f;
+	float HoldMaxSec = 5.4f;
+	float LateralSpan = 560.0f * LateralViewportScale;
+	float VerticalSpan = 190.0f;
+	float DepthSpan = 340.0f;
 
 	if (EnemyKind == ETypeceptorEnemyKind::ArsenalBoss)
 	{
-		AmpY = 310.0f;
-		AmpZ = 110.0f;
-		AmpX = 160.0f;
-		Freq = 0.36f;
-		MaxBankDeg = 12.0f;
-	}
-	else if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship)
-	{
-		AmpY = 440.0f;
-		AmpZ = 165.0f;
-		AmpX = 240.0f;
-		Freq = 0.72f;
-		MaxBankDeg = 32.0f;
+		SpringKp = 0.42f;
+		MaxAccel = 380.0f;
+		MaxBankDeg = 11.0f;
+		RollResponse = 2.2f;
+		TrimAoA = 1.4f;
+		ExtraAoA = 2.0f;
+		HoldMinSec = 6.5f;
+		HoldMaxSec = 9.5f;
+		LateralSpan = 320.0f * LateralViewportScale;
+		VerticalSpan = 65.0f;
+		DepthSpan = 140.0f;
 	}
 	else if (EnemyKind == ETypeceptorEnemyKind::EWJammer)
 	{
-		AmpY = 520.0f;
-		AmpZ = 185.0f;
-		AmpX = 260.0f;
-		Freq = 0.88f;
-		MaxBankDeg = 38.0f;
+		SpringKp = 0.85f;
+		MaxAccel = 720.0f;
+		MaxBankDeg = 24.0f;
+		RollResponse = 3.4f;
+		TrimAoA = 2.0f;
+		ExtraAoA = 3.2f;
+		HoldMinSec = 4.8f;
+		HoldMaxSec = 7.2f;
+		LateralSpan = 540.0f * LateralViewportScale;
+		VerticalSpan = 55.0f; // AWACS holds radar altitude level!
+		DepthSpan = 190.0f;
+	}
+	else if (EnemyKind == ETypeceptorEnemyKind::HeavyGunship)
+	{
+		SpringKp = 1.35f;
+		MaxAccel = 1350.0f;
+		MaxBankDeg = 46.0f;
+		RollResponse = 4.6f;
+		TrimAoA = 2.0f;
+		ExtraAoA = 5.8f;
+		HoldMinSec = 3.8f;
+		HoldMaxSec = 6.2f;
+		LateralSpan = 480.0f * LateralViewportScale;
+		VerticalSpan = 155.0f;
+		DepthSpan = 260.0f;
 	}
 
-	const float TPhase = LifeTime * Freq + PhaseSeed;
-	const float OffsetY = FMath::Sin(TPhase) * AmpY + FMath::Sin(TPhase * 2.1f) * (AmpY * 0.22f);
-	const float OffsetZ = FMath::Sin(TPhase * 1.65f + 0.7f) * AmpZ;
-	const float OffsetX = FMath::Cos(TPhase * 0.85f) * AmpX;
-	const FVector LocalOffset(OffsetX, OffsetY, OffsetZ);
-
-	FVector LocalVel = FVector::ZeroVector;
-	if (St.bHasPrevOffset && ScaledDt > 0.0005f)
+	const float SafeMaxAbsY = (bPortrait ? 1320.0f : 2250.0f);
+	auto ClampToFrustumSafeBox = [&](const FVector& Candidate) -> FVector
 	{
-		LocalVel = (LocalOffset - St.PrevLocalOffset) / ScaledDt;
+		return FVector(
+			FMath::Clamp(Candidate.X, 3400.0f, 6800.0f),
+			FMath::Clamp(Candidate.Y, -SafeMaxAbsY, SafeMaxAbsY),
+			FMath::Clamp(Candidate.Z, 190.0f, 1080.0f));
+	};
+
+	// Reactive Defensive BFM Break Turn: when player radar/typing begins locking onto an agile fighter, pilot executes a crisp banked break!
+	St.DefensiveBreakCooldown = FMath::Max(0.0f, St.DefensiveBreakCooldown - ScaledDt);
+	const FString& InputBuf = GM->GetInputBuffer();
+	const int32 CurMatched = (!InputBuf.IsEmpty() && AssignedWord.StartsWith(InputBuf, ESearchCase::IgnoreCase)) ? InputBuf.Len() : 0;
+	if (EnemyKind == ETypeceptorEnemyKind::LightInterceptor
+		&& CurMatched > St.LastSeenMatchedChars
+		&& St.DefensiveBreakCooldown <= 0.0f
+		&& !bMissileInbound)
+	{
+		St.DefensiveBreakCooldown = FMath::FRandRange(4.8f, 7.2f);
+		St.ManeuverTimer = FMath::FRandRange(2.4f, 3.6f);
+		// Break inward if near outer screen edge, otherwise break away from current side
+		const float BreakSign = (FMath::Abs(St.CurrentRelPos.Y) > SafeMaxAbsY * 0.55f)
+			? -FMath::Sign(St.CurrentRelPos.Y)
+			: ((FMath::FRand() >= 0.5f) ? 1.0f : -1.0f);
+		const FVector BreakTarget(
+			FormationOffset.X + FMath::FRandRange(-220.0f, 280.0f),
+			St.CurrentRelPos.Y + BreakSign * FMath::FRandRange(540.0f, 820.0f) * LateralViewportScale,
+			St.CurrentRelPos.Z + FMath::FRandRange(-110.0f, 185.0f));
+		St.TargetWaypoint = ClampToFrustumSafeBox(BreakTarget);
 	}
-	St.PrevLocalOffset = LocalOffset;
-	St.bHasPrevOffset = true;
+	St.LastSeenMatchedChars = CurMatched;
 
-	float BankRoll = FMath::Clamp(LocalVel.Y * 0.072f, -MaxBankDeg, MaxBankDeg);
-	const float PitchAngle = FMath::Clamp(LocalVel.Z * 0.036f, -15.0f, 16.0f);
-	const float YawAngle = FMath::Clamp(LocalVel.Y * 0.018f, -13.0f, 13.0f);
-
-	// Periodic tactical 360-degree evasive aileron jink on agile LightInterceptors!
-	if (EnemyKind == ETypeceptorEnemyKind::LightInterceptor)
+	// Scheduled BFM Maneuver Segments: Cruise Hold -> Coordinated Banked Cross-Turn -> Yo-Yo Altitude Shift -> Rejoin Slot
+	St.ManeuverTimer -= ScaledDt;
+	if (St.ManeuverTimer <= 0.0f)
 	{
-		if (St.JinkRollAlpha >= 0.0f)
+		St.ManeuverCycle = (St.ManeuverCycle + 1) % 4;
+		St.ManeuverTimer = FMath::FRandRange(HoldMinSec, HoldMaxSec);
+
+		FVector NextOffset = FormationOffset;
+		switch (St.ManeuverCycle)
 		{
-			St.JinkRollAlpha += ScaledDt * 2.15f;
-			if (St.JinkRollAlpha >= 1.0f)
-			{
-				St.JinkRollAlpha = -1.0f;
-				St.JinkCooldown = FMath::FRandRange(4.8f, 8.2f);
-				St.JinkDir = -St.JinkDir;
-			}
-			else
-			{
-				BankRoll += FMath::InterpEaseInOut(0.0f, 1.0f, St.JinkRollAlpha, 2.0f) * 360.0f * St.JinkDir;
-			}
+		case 0:
+			// Wingman steady cruise near home slot
+			NextOffset += FVector(FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-110.f, 110.f) * LateralViewportScale, FMath::FRandRange(-35.f, 45.f));
+			break;
+		case 1:
+			// Coordinated banked cross-turn to left flank + slight High Yo-Yo climb
+			NextOffset += FVector(DepthSpan * 0.6f, -LateralSpan, VerticalSpan * 0.75f);
+			break;
+		case 2:
+			// Sweeping coordinated turn across to right flank + shallow energy dive
+			NextOffset += FVector(-DepthSpan * 0.5f, LateralSpan, -VerticalSpan * 0.55f);
+			break;
+		default:
+			// High-cover perch before banking back to formation
+			NextOffset += FVector(DepthSpan * 0.85f, LateralSpan * 0.25f * ((PhaseSeed > PI) ? 1.f : -1.f), VerticalSpan);
+			break;
 		}
-		else
-		{
-			St.JinkCooldown -= ScaledDt;
-			if (St.JinkCooldown <= 0.0f)
-			{
-				St.JinkRollAlpha = 0.0f;
-			}
-		}
+		St.TargetWaypoint = ClampToFrustumSafeBox(NextOffset);
 	}
 
-	// Smooth cinematic squadron fly-in interpolation into combat formation!
-	FVector ActiveFormation = FormationOffset;
-	if (St.EntryProgress < 1.0f)
-	{
-		St.EntryProgress = FMath::Min(1.0f, St.EntryProgress + ScaledDt * 1.15f);
-		const float EaseT = FMath::InterpEaseOut(0.0f, 1.0f, St.EntryProgress, 2.4f);
-		ActiveFormation = FMath::Lerp(St.EntryStartOffset, FormationOffset, EaseT);
-	}
+	// Critically-damped spring-damper integration (Kd = 2*sqrt(Kp) guarantees smooth S-curves with ZERO overshoot or twitching!)
+	const float SpringKd = 2.0f * FMath::Sqrt(SpringKp);
+	// Gentle high-altitude atmospheric breathing (long ~9s period, very small amplitude so aircraft never looks frozen on rails)
+	const FVector AirBreath(
+		0.0f,
+		FMath::Sin(LifeTime * 0.68f + PhaseSeed) * 28.0f,
+		FMath::Cos(LifeTime * 0.54f + PhaseSeed) * 18.0f);
 
-	const FVector DesiredPos = JetPos + ActiveFormation + LocalOffset;
-	SetActorLocationAndRotation(DesiredPos, FRotator(PitchAngle, YawAngle, BankRoll));
+	const FVector DesiredAcc = ((St.TargetWaypoint + AirBreath - St.CurrentRelPos) * SpringKp - St.CurrentRelVel * SpringKd).GetClampedToMaxSize(MaxAccel);
+	St.SmoothedRelAcc = FMath::VInterpTo(St.SmoothedRelAcc, DesiredAcc, ScaledDt, RollResponse);
+	St.CurrentRelVel += DesiredAcc * ScaledDt;
+	St.CurrentRelPos += St.CurrentRelVel * ScaledDt;
+
+	const FVector TrueAirspeedVec(FMath::Max(4500.0f, JetCruiseSpeed + St.CurrentRelVel.X), St.CurrentRelVel.Y, St.CurrentRelVel.Z);
+	const FQuat CoordinatedQuat = SolveCoordinatedFighterOrientation(
+		TrueAirspeedVec,
+		St.SmoothedRelAcc,
+		MaxBankDeg,
+		RollResponse,
+		TrimAoA,
+		ExtraAoA,
+		ScaledDt,
+		St.SmoothedBankDeg,
+		St.SmoothedAoADeg);
+
+	SetActorLocationAndRotation(JetPos + St.CurrentRelPos, CoordinatedQuat);
 
 	// Waves 1-3 remain missile-free warm-up stages for elementary school learners!
 	if (!bMissileInbound && SpawnWave >= 4.0f && (EnemyKind == ETypeceptorEnemyKind::LightInterceptor || EnemyKind == ETypeceptorEnemyKind::HeavyGunship || EnemyKind == ETypeceptorEnemyKind::ArsenalBoss))

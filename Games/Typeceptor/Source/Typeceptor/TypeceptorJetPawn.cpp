@@ -36,12 +36,17 @@ namespace
 		float CurrentOffsetZ = 0.0f;
 		float SmoothedVelY = 0.0f;
 		float SmoothedVelZ = 0.0f;
+		float SmoothedAccY = 0.0f;
+		float SmoothedAccZ = 0.0f;
+		float SmoothedBankDeg = 0.0f;
+		float SmoothedAoADeg = 1.8f;
 		float VisualRollDeg = 0.0f;
 		float PylonRollKick = 0.0f;
 		float BlastCameraShake = 0.0f;
 		float MachConeAlpha = 0.0f;
 		float MachConeScale = 1.0f;
 		float PylonFlashAlpha = 0.0f;
+		float FirstPersonBlend = 1.0f;
 
 		TWeakObjectPtr<UStaticMeshComponent> SonicBoomCone;
 		TWeakObjectPtr<UStaticMeshComponent> WingtipTrailLeft;
@@ -115,11 +120,11 @@ ATypeceptorJetPawn::ATypeceptorJetPawn()
 
 	ChaseSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseSpringArm"));
 	ChaseSpringArm->SetupAttachment(FlightRoot);
-	ChaseSpringArm->TargetArmLength = 2150.0f;
-	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, 450.0f);
-	ChaseSpringArm->SetRelativeRotation(FRotator(-5.5f, 0.0f, 0.0f));
+	ChaseSpringArm->TargetArmLength = 0.0f;
+	ChaseSpringArm->SocketOffset = FVector(620.0f, 0.0f, 175.0f);
+	ChaseSpringArm->SetRelativeRotation(FRotator(-1.8f, 0.0f, 0.0f));
 	ChaseSpringArm->bDoCollisionTest = false;
-	ChaseSpringArm->bEnableCameraLag = true;
+	ChaseSpringArm->bEnableCameraLag = false;
 	ChaseSpringArm->CameraLagSpeed = 10.5f;
 	// Cap the distance lost to camera lag as frame time and airspeed vary.
 	ChaseSpringArm->CameraLagMaxDistance = 1050.0f;
@@ -195,6 +200,7 @@ void ATypeceptorJetPawn::BeginPlay()
 	// Build dynamic 3D immersive flight VFX components (Sonic Boom Cone, Wingtip Vortex Trails, Pylon Flash & 14 Supersonic Cloud Streaks!)
 	FJetDynamicFlightState& State = GetJetState(this);
 	State = FJetDynamicFlightState();
+	State.FirstPersonBlend = bFirstPersonView ? 1.0f : 0.0f;
 
 	if (Assets.SonicBoomConeMesh)
 	{
@@ -287,6 +293,8 @@ void ATypeceptorJetPawn::BeginPlay()
 	FlashLight->SetupAttachment(JetMesh);
 	FlashLight->RegisterComponent();
 	State.PylonFlashLight = FlashLight;
+
+	SetFirstPersonView(bFirstPersonView);
 }
 
 void ATypeceptorJetPawn::Tick(float DeltaTime)
@@ -303,45 +311,54 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	const float EffectiveSpeed = CruiseSpeed * (1.0f + SmoothedIntensity * 0.58f + RecoilKick * 0.14f);
 	AddActorWorldOffset(FVector(EffectiveSpeed * ClampedDt, 0.0f, 0.0f));
 
-	// Thrilling Ace-Combat High-G Dogfight Maneuvering!
-	// Combines agile combat S-turns with active target-hunting strafe & bank toward locked/matched enemies!
-	const float IdleWeaveY = FMath::Sin(FlightTime * 1.38f) * 310.0f + FMath::Sin(FlightTime * 2.65f) * 95.0f;
-	const float IdleWeaveZ = FMath::Cos(FlightTime * 1.72f) * 120.0f + FMath::Sin(FlightTime * 0.92f) * 45.0f;
+	// Aerodynamic J-20 Coordinated Flight & Target-Hunting BFM:
+	// Calm, authoritative 5th-gen supersonic cruise patrol (~11s period) + crisp Roll-Before-Pull pursuit into locked targets!
+	const float PatrolY = FMath::Sin(FlightTime * 0.58f) * 165.0f;
+	const float PatrolZ = FMath::Cos(FlightTime * 0.46f) * 58.0f;
 
-	float DesiredY = IdleWeaveY;
-	float DesiredZ = IdleWeaveZ;
-	float StrafeInterp = 3.6f;
+	float DesiredY = PatrolY;
+	float DesiredZ = PatrolZ;
+	float SpringKp = 3.2f;
 
 	if (State.bHasMatch)
 	{
-		const float HuntY = FMath::Clamp(State.TargetFocusOffset.Y * 0.36f, -580.0f, 580.0f);
-		const float HuntZ = FMath::Clamp((State.TargetFocusOffset.Z - 360.0f) * 0.28f, -180.0f, 230.0f);
-		DesiredY = HuntY + IdleWeaveY * (State.bExactLock ? 0.18f : 0.35f);
-		DesiredZ = HuntZ + IdleWeaveZ * 0.28f;
-		StrafeInterp = State.bExactLock ? 6.4f : 4.8f;
+		const float HuntY = FMath::Clamp(State.TargetFocusOffset.Y * 0.34f, -540.0f, 540.0f);
+		const float HuntZ = FMath::Clamp((State.TargetFocusOffset.Z - 360.0f) * 0.25f, -150.0f, 210.0f);
+		DesiredY = HuntY + PatrolY * (State.bExactLock ? 0.12f : 0.25f);
+		DesiredZ = HuntZ + PatrolZ * 0.20f;
+		SpringKp = State.bExactLock ? 8.5f : 5.8f;
 	}
 
-	const float PrevY = State.CurrentOffsetY;
-	const float PrevZ = State.CurrentOffsetZ;
-	State.CurrentOffsetY = FMath::FInterpTo(State.CurrentOffsetY, DesiredY, ClampedDt, StrafeInterp);
-	State.CurrentOffsetZ = FMath::FInterpTo(State.CurrentOffsetZ, DesiredZ, ClampedDt, StrafeInterp);
+	// Critically-damped spring-damper pursuit (Kd = 2*sqrt(Kp)) -> smooth monotonic S-turn without oscillation!
+	const float SpringKd = 2.0f * FMath::Sqrt(SpringKp);
+	const float RawAccY = FMath::Clamp((DesiredY - State.CurrentOffsetY) * SpringKp - State.SmoothedVelY * SpringKd, -3200.0f, 3200.0f);
+	const float RawAccZ = FMath::Clamp((DesiredZ - State.CurrentOffsetZ) * SpringKp - State.SmoothedVelZ * SpringKd, -1800.0f, 1800.0f);
 
-	const float RawVelY = (State.CurrentOffsetY - PrevY) / ClampedDt;
-	const float RawVelZ = (State.CurrentOffsetZ - PrevZ) / ClampedDt;
-	State.SmoothedVelY = FMath::FInterpTo(State.SmoothedVelY, RawVelY, ClampedDt, 8.5f);
-	State.SmoothedVelZ = FMath::FInterpTo(State.SmoothedVelZ, RawVelZ, ClampedDt, 8.5f);
+	State.SmoothedAccY = FMath::FInterpTo(State.SmoothedAccY, RawAccY, ClampedDt, 7.2f);
+	State.SmoothedAccZ = FMath::FInterpTo(State.SmoothedAccZ, RawAccZ, ClampedDt, 6.5f);
+	State.SmoothedVelY += RawAccY * ClampedDt;
+	State.SmoothedVelZ += RawAccZ * ClampedDt;
+	State.CurrentOffsetY += State.SmoothedVelY * ClampedDt;
+	State.CurrentOffsetZ += State.SmoothedVelZ * ClampedDt;
 
-	// Realistic high-G banking roll driven by lateral turn velocity + pylon launch snap!
-	float RollDeg = FMath::Clamp(State.SmoothedVelY * 0.068f, -52.0f, 52.0f) + State.PylonRollKick;
-	float PitchDeg = FMath::Clamp(State.SmoothedVelZ * 0.032f, -16.0f, 18.0f) + RecoilKick * 4.2f;
-	float YawDeg = FMath::Clamp(State.SmoothedVelY * 0.015f, -11.5f, 11.5f);
+	// Coordinated Bank Angle driven by lateral centripetal acceleration atan2(a_y, a_z + g_eff) -> authentic Roll-Before-Pull!
+	constexpr float kJetGravityRef = 1350.0f;
+	const float UpLiftAcc = FMath::Max(State.SmoothedAccZ + kJetGravityRef, kJetGravityRef * 0.30f);
+	const float TargetBankDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(State.SmoothedAccY, UpLiftAcc)), -56.0f, 56.0f);
+	State.SmoothedBankDeg = FMath::FInterpTo(State.SmoothedBankDeg, TargetBankDeg, ClampedDt, 8.2f);
 
-	// Razor-sharp 360-degree tactical aileron snap-roll!
+	const float GLoad = FMath::Max(1.0f, FVector2D(State.SmoothedAccY, UpLiftAcc).Size() / kJetGravityRef);
+	const float TargetAoADeg = 1.8f + FMath::Clamp((GLoad - 1.0f) * 4.8f, 0.0f, 6.8f) + RecoilKick * 2.4f;
+	State.SmoothedAoADeg = FMath::FInterpTo(State.SmoothedAoADeg, TargetAoADeg, ClampedDt, 7.0f);
+
+	// 3D Helical Displacement Barrel Roll (not an in-place skewer spin — traces a real corkscrew displacement arc!)
 	bool bInBarrelRoll = false;
+	float BarrelExtraRoll = 0.0f;
+	FVector HelicalBarrelOffset = FVector::ZeroVector;
 	if (BarrelRollAlpha >= 0.0f)
 	{
 		bInBarrelRoll = true;
-		BarrelRollAlpha += ClampedDt * 2.35f;
+		BarrelRollAlpha += ClampedDt * 1.65f;
 		if (BarrelRollAlpha >= 1.0f)
 		{
 			BarrelRollAlpha = -1.0f;
@@ -349,13 +366,23 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		}
 		else
 		{
-			const float SmoothT = FMath::InterpEaseInOut(0.0f, 1.0f, BarrelRollAlpha, 2.2f);
-			RollDeg += SmoothT * 360.0f * BarrelRollDir;
+			const float SmoothT = FMath::InterpEaseInOut(0.0f, 1.0f, BarrelRollAlpha, 2.0f);
+			const float AngleRad = SmoothT * PI * 2.0f;
+			const float Envelope = FMath::Sin(BarrelRollAlpha * PI); // Smoothly enters & exits the helical radius
+			const float HelixRadius = 175.0f * Envelope;
+			BarrelExtraRoll = SmoothT * 360.0f * BarrelRollDir;
+			HelicalBarrelOffset = FVector(0.0f, FMath::Sin(AngleRad) * HelixRadius * BarrelRollDir, (1.0f - FMath::Cos(AngleRad)) * HelixRadius * 0.65f);
 		}
 	}
 
+	float RollDeg = State.SmoothedBankDeg + State.PylonRollKick * 0.65f + BarrelExtraRoll;
+	const FVector TrueAirspeedVec(FMath::Max(6000.0f, EffectiveSpeed), State.SmoothedVelY, State.SmoothedVelZ);
+	const FRotator PathRot = TrueAirspeedVec.Rotation();
+	float PitchDeg = PathRot.Pitch + State.SmoothedAoADeg;
+	float YawDeg = PathRot.Yaw;
+
 	State.VisualRollDeg = RollDeg;
-	State.PylonRollKick = FMath::FInterpTo(State.PylonRollKick, 0.0f, ClampedDt, 11.0f);
+	State.PylonRollKick = FMath::FInterpTo(State.PylonRollKick, 0.0f, ClampedDt, 9.5f);
 	RecoilKick = FMath::FInterpTo(RecoilKick, 0.0f, ClampedDt, 12.0f);
 	DamageShake = FMath::FInterpTo(DamageShake, 0.0f, ClampedDt, 9.0f);
 	State.BlastCameraShake = FMath::FInterpTo(State.BlastCameraShake, 0.0f, ClampedDt, 7.5f);
@@ -365,8 +392,12 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		? FVector(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f)) * TotalAirframeShake
 		: FVector::ZeroVector;
 
-	JetMesh->SetRelativeLocation(FVector(-RecoilKick * 56.0f, State.CurrentOffsetY, State.CurrentOffsetZ) + ShakeOffset);
-	JetMesh->SetRelativeRotation(FRotator(PitchDeg, YawDeg, RollDeg));
+	const FQuat JetFinalQuat = TrueAirspeedVec.ToOrientationQuat()
+		* FRotator(0.0f, 0.0f, RollDeg).Quaternion()
+		* FRotator(State.SmoothedAoADeg, 0.0f, 0.0f).Quaternion();
+
+	JetMesh->SetRelativeLocation(FVector(-RecoilKick * 42.0f, State.CurrentOffsetY, State.CurrentOffsetZ) + HelicalBarrelOffset + ShakeOffset);
+	JetMesh->SetRelativeRotation(JetFinalQuat);
 
 	// Realistic Daytime WS-10C / WS-15 Twin Inner-Throat Mach-Diamond Afterburner Plume Scaling
 	const float Flicker = 0.95f + 0.10f * FMath::Sin(FlightTime * 68.0f);
@@ -377,10 +408,18 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 	AfterburnerRight->SetRelativeScale3D(FVector(PlumeLength, PlumeRadius, PlumeRadius));
 	ThrusterGlowLight->SetIntensity((3800.0f + SmoothedIntensity * 6500.0f + RecoilKick * 4500.0f) * Flicker);
 
+	State.FirstPersonBlend = FMath::FInterpTo(State.FirstPersonBlend, bFirstPersonView ? 1.0f : 0.0f, ClampedDt, 11.0f);
+	const float FPBlend = State.FirstPersonBlend;
+	const bool bHideAirframeForFP = (FPBlend > 0.62f);
+
+	JetMesh->SetVisibility(!bHideAirframeForFP, false);
+	AfterburnerLeft->SetVisibility(!bHideAirframeForFP);
+	AfterburnerRight->SetVisibility(!bHideAirframeForFP);
+
 	// Authentic Airshow Wingtip Condensation Vapor Streamers (like CCAS 2022 J-20 high-G banking photo!)
 	const float VortexAlpha = FMath::Max(bInBarrelRoll ? 0.90f : 0.0f,
 		FMath::GetMappedRangeValueClamped(FVector2D(10.0f, 40.0f), FVector2D(0.0f, 0.90f), FMath::Abs(RollDeg)));
-	const bool bShowVortex = (VortexAlpha > 0.05f);
+	const bool bShowVortex = (VortexAlpha > 0.05f) && !bHideAirframeForFP;
 	if (State.WingtipTrailLeft.IsValid() && State.WingtipTrailRight.IsValid())
 	{
 		State.WingtipTrailLeft->SetVisibility(bShowVortex);
@@ -403,8 +442,12 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 			const float ConeRad = FMath::Lerp(0.55f, 2.35f, FMath::Sqrt(Progress)) * State.MachConeScale;
 			State.SonicBoomCone->SetRelativeScale3D(FVector(ConeRad * 0.72f, ConeRad, ConeRad));
 			State.SonicBoomCone->SetRelativeLocation(FVector(-120.0f - Progress * 260.0f, 0.0f, 12.0f));
-			State.SonicBoomCone->SetVisibility(State.MachConeAlpha > 0.02f);
+			State.SonicBoomCone->SetVisibility((State.MachConeAlpha > 0.02f) && !bHideAirframeForFP);
 		}
+	}
+	else if (bHideAirframeForFP && State.SonicBoomCone.IsValid() && State.SonicBoomCone->IsVisible())
+	{
+		State.SonicBoomCone->SetVisibility(false);
 	}
 
 	// Pylon missile launch flash decay
@@ -435,15 +478,30 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		Slot.Mesh->SetRelativeScale3D(FVector(StreakLenScale * Slot.SpeedMul, StreakThick, StreakThick));
 	}
 
-	// Dynamic G-Force Chase Camera Lag, Horizon Tilt & Speed FOV Impulse
+	// Dynamic First-Person Cockpit HUD View <-> Third-Person Chase Camera Blending!
 	const FVector CamBlastJitter = (State.BlastCameraShake > 0.02f || DamageShake > 0.02f)
 		? FVector(0.0f, FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f)) * (State.BlastCameraShake * 26.0f + DamageShake * 24.0f)
 		: FVector::ZeroVector;
-	ChaseSpringArm->SocketOffset = FVector(0.0f, State.CurrentOffsetY * 0.34f, 510.0f + State.CurrentOffsetZ * 0.22f) + CamBlastJitter;
 
-	const float TargetCamRoll = FMath::Clamp(RollDeg * 0.13f, -7.5f, 7.5f);
+	ChaseSpringArm->bEnableCameraLag = (FPBlend < 0.35f);
+	ChaseSpringArm->TargetArmLength = FMath::Lerp(2150.0f, 0.0f, FPBlend);
+
+	const FVector ThirdPersonOffset = FVector(0.0f, State.CurrentOffsetY * 0.34f, 510.0f + State.CurrentOffsetZ * 0.22f) + CamBlastJitter;
+	const FVector FirstPersonOffset = FVector(620.0f - RecoilKick * 28.0f, State.CurrentOffsetY, 175.0f + State.CurrentOffsetZ) + CamBlastJitter * 0.55f;
+	ChaseSpringArm->SocketOffset = FMath::Lerp(ThirdPersonOffset, FirstPersonOffset, FPBlend);
+
+	const FRotator ThirdPersonArmRot(-5.5f, 0.0f, 0.0f);
+	const FRotator FirstPersonArmRot(
+		-1.8f + FMath::Clamp(PitchDeg * 0.22f, -4.5f, 4.5f),
+		FMath::Clamp(YawDeg * 0.22f, -3.5f, 3.5f),
+		0.0f);
+	ChaseSpringArm->SetRelativeRotation(FMath::Lerp(ThirdPersonArmRot, FirstPersonArmRot, FPBlend));
+
+	const float ThirdCamRoll = FMath::Clamp(RollDeg * 0.13f, -7.5f, 7.5f);
+	const float FirstCamRoll = FMath::Clamp(RollDeg * 0.24f, -15.5f, 15.5f);
+	const float TargetCamRoll = FMath::Lerp(ThirdCamRoll, FirstCamRoll, FPBlend);
 	const FRotator CurCamRot = ChaseCamera->GetRelativeRotation();
-	ChaseCamera->SetRelativeRotation(FRotator(0.0f, 0.0f, FMath::FInterpTo(CurCamRot.Roll, TargetCamRoll, ClampedDt, 6.0f)));
+	ChaseCamera->SetRelativeRotation(FRotator(0.0f, 0.0f, FMath::FInterpTo(CurCamRot.Roll, TargetCamRoll, ClampedDt, 7.0f)));
 
 	bool bPortraitViewport = false;
 	if (GEngine && GEngine->GameViewport)
@@ -453,8 +511,9 @@ void ATypeceptorJetPawn::Tick(float DeltaTime)
 		bPortraitViewport = (ViewportSize.Y > ViewportSize.X && ViewportSize.X > 1.0f);
 	}
 
+	const float BaseFov = FMath::Lerp(69.0f, 76.0f, FPBlend);
 	const float PortraitFovBoost = bPortraitViewport ? 12.0f : 0.0f;
-	const float TargetFOV = 69.0f + PortraitFovBoost + SmoothedIntensity * 9.5f + HighGThrust * 2.5f + RecoilKick * 3.5f;
+	const float TargetFOV = BaseFov + PortraitFovBoost + SmoothedIntensity * 9.5f + HighGThrust * 2.5f + RecoilKick * 3.5f;
 	ChaseCamera->SetFieldOfView(FMath::FInterpTo(ChaseCamera->FieldOfView, TargetFOV, ClampedDt, 6.5f));
 
 	// Keep sci-fi energy shield sphere hidden on realistic J-20 airframe!
@@ -495,6 +554,14 @@ FTransform ATypeceptorJetPawn::ConsumeNextMissileLaunchTransform()
 	}
 
 	TriggerSupersonicBurst(0.95f);
+
+	if (bFirstPersonView && FlightRoot)
+	{
+		// Launch slightly ahead and below cockpit camera so PL-15 missiles streak visibly into frame from left/right bays!
+		const FVector FpBayLocal(460.0f, WingSign * (Idx >= 2 ? 235.0f : 165.0f) + State.CurrentOffsetY, 72.0f + State.CurrentOffsetZ);
+		const FVector FpWorldPos = FlightRoot->GetComponentTransform().TransformPosition(FpBayLocal);
+		return FTransform(JetMesh ? JetMesh->GetComponentRotation() : GetActorRotation(), FpWorldPos);
+	}
 
 	if (JetMesh && JetMesh->DoesSocketExist(PylonSockets[Idx]))
 	{
@@ -562,4 +629,26 @@ float ATypeceptorJetPawn::GetCurrentVisualRollDeg() const
 		return Found->VisualRollDeg;
 	}
 	return 0.0f;
+}
+
+void ATypeceptorJetPawn::SetFirstPersonView(bool bEnableFirstPerson)
+{
+	bFirstPersonView = bEnableFirstPerson;
+	if (JetMesh)
+	{
+		JetMesh->SetVisibility(!bFirstPersonView, false);
+	}
+	if (AfterburnerLeft)
+	{
+		AfterburnerLeft->SetVisibility(!bFirstPersonView);
+	}
+	if (AfterburnerRight)
+	{
+		AfterburnerRight->SetVisibility(!bFirstPersonView);
+	}
+}
+
+void ATypeceptorJetPawn::ToggleCameraView()
+{
+	SetFirstPersonView(!bFirstPersonView);
 }
