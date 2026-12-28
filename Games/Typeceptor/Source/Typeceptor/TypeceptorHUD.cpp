@@ -1070,37 +1070,33 @@ void ATypeceptorHUD::DrawVirtualKeyboard(ATypeceptorGameMode* GM, float W, float
 		}
 	}
 
-	// Row 3: Z X C V B N M + Backspace
+	// Row 3: Z X C V B N M , (8 keys, staggered cleanly by 0.5 key-width under 9-key Row 2!)
 	{
-		static const TCHAR* Row3 = TEXT("zxcvbnm");
-		const int32 AlphaCount = 7;
-		const float UnitW = (UsableW - KeyGap * 9.0f) / 10.0f;
-		const float BackW = UnitW * 1.9f + KeyGap;
-		const float RowTotalW = AlphaCount * UnitW + (AlphaCount - 1) * KeyGap + KeyGap + BackW;
+		static const TCHAR* Row3 = TEXT("zxcvbnm,");
+		const int32 KeyCount = 8;
+		const float KeyW = (UsableW - KeyGap * 9.0f) / 10.0f;
+		const float RowTotalW = KeyCount * KeyW + (KeyCount - 1) * KeyGap;
 		const float StartX = KbX + InnerPadX + (UsableW - RowTotalW) * 0.5f;
 		const float Y = KeyboardY + InnerPadY + 2.0f * (RowH + RowGap);
 
-		for (int32 i = 0; i < AlphaCount; ++i)
+		for (int32 i = 0; i < KeyCount; ++i)
 		{
-			const TCHAR LowerCh = Row3[i];
-			const TCHAR UpperCh = FChar::ToUpper(LowerCh);
-			const float X = StartX + i * (UnitW + KeyGap);
+			const TCHAR RawCh = Row3[i];
+			const TCHAR UpperCh = FChar::ToUpper(RawCh);
+			const float X = StartX + i * (KeyW + KeyGap);
 			const FString Lbl = FString::Chr(UpperCh);
-			DrawKeyButton(FBox2D(FVector2D(X, Y), FVector2D(X + UnitW, Y + RowH)), Lbl, Lbl, AlphaBorder, AlphaFill, AlphaPt, true, [GM, UpperCh]()
+			const bool bIsAlpha = FChar::IsAlpha(UpperCh);
+			DrawKeyButton(FBox2D(FVector2D(X, Y), FVector2D(X + KeyW, Y + RowH)), Lbl, Lbl, AlphaBorder, AlphaFill, AlphaPt, true, [GM, UpperCh, bIsAlpha]()
 			{
-				if (GM) GM->OnAlphaKeyPressed(UpperCh);
+				if (bIsAlpha && GM)
+				{
+					GM->OnAlphaKeyPressed(UpperCh);
+				}
 			});
 		}
-
-		const float BackX = StartX + AlphaCount * (UnitW + KeyGap);
-		DrawKeyButton(FBox2D(FVector2D(BackX, Y), FVector2D(BackX + BackW, Y + RowH)),
-			TEXT("退格"), TEXT("BACKSPACE"), FLinearColor(0.95f, 0.72f, 0.22f, 0.90f), FLinearColor(0.08f, 0.06f, 0.03f, 0.95f), 15, false, [GM]()
-			{
-				if (GM) GM->OnBackspacePressed();
-			});
 	}
 
-	// Row 4: Clear + Launch/Space + Hide Keyboard
+	// Row 4: Clear (Left) + Launch/Space (Center) + Backspace (Right)
 	{
 		const float Y = KeyboardY + InnerPadY + 3.0f * (RowH + RowGap);
 		const float SideBtnW = FMath::Clamp(UsableW * 0.20f, 88.0f * UiScale, 145.0f * UiScale);
@@ -1123,11 +1119,11 @@ void ATypeceptorHUD::DrawVirtualKeyboard(ATypeceptorGameMode* GM, float W, float
 				if (GM) GM->OnSpaceLaunchPressed();
 			});
 
-		const float HideX = SpaceX + SpaceW + KeyGap;
-		DrawKeyButton(FBox2D(FVector2D(HideX, Y), FVector2D(HideX + SideBtnW, Y + RowH)),
-			TEXT("收起键盘"), TEXT("HIDE_KB"), FLinearColor(0.45f, 0.72f, 0.90f, 0.88f), FLinearColor(0.03f, 0.06f, 0.10f, 0.94f), 14, false, [this]()
+		const float BackX = SpaceX + SpaceW + KeyGap;
+		DrawKeyButton(FBox2D(FVector2D(BackX, Y), FVector2D(BackX + SideBtnW, Y + RowH)),
+			TEXT("退格"), TEXT("BACKSPACE"), FLinearColor(0.95f, 0.72f, 0.22f, 0.90f), FLinearColor(0.08f, 0.06f, 0.03f, 0.95f), 15, false, [GM]()
 			{
-				SetVirtualKeyboardEnabled(false);
+				if (GM) GM->OnBackspacePressed();
 			});
 	}
 }
